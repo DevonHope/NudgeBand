@@ -33,6 +33,10 @@ hardware/
 │   │   ├── pcb/             copy of rev C's board (unchanged)
 │   │   ├── case/            shell + wrist cover + dev shell rev F
 │   │   └── contact-carrier/ same carrier as rev E (unchanged)
+│   ├── rev-g/               alternative to rev F: the hook is a separate latch bar printed on its side
+│   │   ├── pcb/             copy of rev C's board (unchanged)
+│   │   ├── case/            shell + wrist cover + latch bar + dev shell rev G
+│   │   └── contact-carrier/ same carrier as rev E (unchanged)
 │   └── archive/flex-rev-a/  early flex-PCB design (not built)
 ├── dock/                    the charging / programming dock
 │   ├── rev-a/
@@ -62,6 +66,7 @@ hardware/
 | Spring pins, magnets, feet, glue | [`band/rev-a/contact-carrier/BUY-LIST.md`](band/rev-a/contact-carrier/BUY-LIST.md) | Mouser, Indigo |
 | Band shell | [`band/rev-f/case/nudgeband-case-rev-f-shell.stl`](band/rev-f/case) | PETG, top face down, no supports; M2.5 x 4 heat-set insert |
 | Wrist cover | [`band/rev-f/case/nudgeband-case-rev-f-cover.stl`](band/rev-f/case) | PETG, wrist face down, see its README for layer-strength settings; glue the Ø4 x 1.5 mm magnets in after printing; M2.5 x 5 socket cap screw |
+| Band case, alternative | [`band/rev-g/case/`](band/rev-g/case) | rev F with the hook as a separate latch bar printed standing on its end (strongest); print shell + cover + bar from rev G together |
 | Dev shell (bring-up) | [`band/rev-f/case/nudgeband-case-rev-f-dev-shell.stl`](band/rev-f/case) | PETG in a bright colour, top face down: open roof for probing on the dock |
 | Dock top plate and tray | [`dock/rev-d/case/`](dock/rev-d/case) (`-top.stl`, `-tray.stl`) | PETG, flat faces down, no supports; no screws |
 | Strap | [`strap/`](strap) | sewing pattern PDFs; TPU printed strap STLs in `strap/tpu-rev-a` |
