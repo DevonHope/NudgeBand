@@ -40,9 +40,12 @@ hardware/
 │   ├── rev-c/               rev B + 2026-11-08 review fixes
 │   │   ├── pcb/             dock PCB with pin ESD, decoupling, no vias under paste (dock-pcb-rev-c.kicad_pro)
 │   │   └── case/            dock housing rev C (plate held by two printed pins)
-│   └── rev-d/               build this: rev C PCB, housing with a hook lip + snap clip
+│   ├── rev-d/               rev C PCB, housing with a hook lip + snap clip (printed loose)
+│   │   ├── pcb/             copy of rev C's dock PCB (unchanged)
+│   │   └── case/            dock housing rev D
+│   └── rev-e/               build this: rev C PCB, plate held by two sunk M2.5 screws at opposite corners
 │       ├── pcb/             copy of rev C's dock PCB (unchanged)
-│       └── case/            dock housing rev D (print)
+│       └── case/            dock housing rev E (print)
 ├── reviews/                 design reviews (latest: 2026-11-08, two advisors per board)
 ├── strap/                   strap sewing patterns + printable TPU strap (tpu-rev-a)
 └── tools/                   printcheck.py (printability check for the printed parts)
@@ -59,7 +62,7 @@ hardware/
 | Band shell | [`band/rev-e/case/wakeband-case-rev-e-shell.stl`](band/rev-e/case) | PETG, top face down, no supports |
 | Wrist cover | [`band/rev-e/case/wakeband-case-rev-e-cover.stl`](band/rev-e/case) | PETG, wrist face down; glue the Ø4 x 1.5 mm magnets in after printing (no pause) |
 | Dev shell (bring-up) | [`band/rev-e/case/wakeband-case-rev-e-dev-shell.stl`](band/rev-e/case) | PETG in a bright colour, top face down: open roof for probing on the dock |
-| Dock top plate and tray | [`dock/rev-d/case/`](dock/rev-d/case) (`-top.stl`, `-tray.stl`) | PETG, flat faces down, no supports; no screws |
+| Dock top plate and tray | [`dock/rev-e/case/`](dock/rev-e/case) (`-top.stl`, `-tray.stl`) | PETG, flat faces down, no supports; 2 x M2.5 x 6 hex socket cap screws + 2 x M2.5 x 4 heat-set inserts |
 | Strap | [`strap/`](strap) | sewing pattern PDFs; TPU printed strap STLs in `strap/tpu-rev-a` |
 
 Each folder's README has the details: firmware notes and antenna tuning (band PCB), assembly (case),
