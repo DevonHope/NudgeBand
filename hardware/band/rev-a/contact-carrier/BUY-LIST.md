@@ -59,3 +59,5 @@ Mark the magnet poles with a spare magnet before fitting: the band and dock each
 S-up magnet so the band only seats one way round.
 
 The case screw (M2 x 6 countersunk) and M2 heat-set insert are listed in the case README.
+The dock rev E screws (2 x M2.5 x 8 countersunk hex socket) and M2.5 x 4 heat-set inserts are listed in
+[`../../../dock/rev-e/case/README.md`](../../../dock/rev-e/case/README.md).
