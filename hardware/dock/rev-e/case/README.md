@@ -31,6 +31,11 @@
     centred on the band.
   - The tray's right end block also grows 1.4 mm inward (x 140.2, 0.2 mm clear of the PCB edge, like the existing PCB
     corner stop).
+- **Magnet skin 0.24 mm** (rev C/D 0.20): the plastic between each magnet pocket and the band's recess floor. Printed
+  underside down, the pocket's roof is a bridge, and a single 0.2 mm skin layer over it failed to print. 0.24 mm is
+  exactly 3 layers at 0.08 mm layer height (both of its boundaries sit at the same fraction of a layer above the bed).
+  The magnets now sit at z -0.26 to -1.76 (0.04 mm deeper than rev D), pocket still Ø4.3 and open below.
+  ![magnet skin](wakeband-dock-rev-e-magnet-skin.png)
 - **Plate holes:** Ø2.8 mm clearance (FDM holes print about 0.1 mm small, so this ends close to ISO 273's 2.7 fine fit).
 
 ## Assembly (replaces rev D's steps 3 and 4)
@@ -75,6 +80,13 @@ To re-flash: take out the two screws and lift the plate off. Brass inserts survi
 | `wakeband-dock-rev-e-magnets.step`, `-spring-pins.step`, `-screws-inserts.step`, `-strap-standin.step` | fit-check models |
 | `wakeband-dock-rev-e-screw-section.png` | sections through the screws and a top view |
 | `dock_rev_e.py`, `preview_rev_e.py` | build the parts and run the checks; draw the sections |
+| `sc/wakeband-dock-rev-e.sc` | SolidCraft design: top plate, tray, magnets, screws and inserts, spring pins and strap stand-in as components |
+| `sc/wakeband-dock-rev-e-top.sc`, `sc/wakeband-dock-rev-e-tray.sc` | SolidCraft designs of the two printed parts on their own |
+| `sc/wakeband-dock-rev-e-sc-preview.png` | SolidCraft render of the full design |
+
+The `.sc` files are the STEP exports imported into SolidCraft 0.52 (exact solids, no sketch/parameter history): edit
+them directly in SolidCraft. They don't feed back into `dock_rev_e.py`, so a change made there has to be carried into
+the script (or the script retired) before the next regeneration.
 
     python dock_rev_e.py OUT_DIR
     python preview_rev_e.py OUT_DIR

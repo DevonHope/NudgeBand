@@ -12,7 +12,9 @@ Rev E uses a standard bolted joint that clamps the plate down instead of relying
     the front (USB-C side unchanged) so the front-right screw fits between the outline and the band recess; the tray
     is solid in that new front strip;
   - the tray's right end block grows 1.4 mm inward (beside the PCB, 0.2 mm clear of its edge), as in the first rev E.
-Everything else (band recess, magnets, spring-pin bores, LED skins and sight holes, strap channels) is rev D's.
+  - the skin between each magnet pocket and the recess floor is 0.24 mm (rev D 0.2), 3 layers at 0.08 mm: 0.2 mm was too thin to print
+    reliably over the pocket's bridged roof (2026-11-30, user's print).
+Everything else (band recess, magnet positions, spring-pin bores, LED skins and sight holes, strap channels) is rev D's.
 Both parts still print with no supports (plate underside down, tray floor down).
 usage (needs build123d): python dock_rev_e.py OUT_DIR"""
 import sys
@@ -27,6 +29,7 @@ C, case, A = D.C, D.case, D.A
 FRONT_GROW = 5.5                                  # dock grows at the front (y min) only; the USB-C back face stays put
 C.DOCK = (C.DOCK[0], C.DOCK[1], C.DOCK[2] - FRONT_GROW, C.DOCK[3])   # 58.6 x 36.6
 C.TOP = 2.0                                       # plate top (rev D 1.2): the recess floor stays at z 0
+C.MAG_SKIN = 0.24                                 # skin over the magnets (rev C/D 0.2 failed to print over the pocket's bridge)
 DOCK = C.DOCK
 C.FEET = [(x, y) for x in (DOCK[0] + 7.0, DOCK[1] - 7.0) for y in (DOCK[2] + 6.0, DOCK[3] - 6.0)]
 Z0 = C.PLATE_Z0                                   # joint plane, -2.05
