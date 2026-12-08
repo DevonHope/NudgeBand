@@ -22,6 +22,19 @@ uint16_t pmic_battery_mv(void);
 /* True while docked and the charger reports a charge in progress. */
 bool pmic_charging(void);
 
+/* Dock and charge state for the charging light. */
+enum pmic_chg_state {
+	PMIC_CHG_UNDOCKED, /* /PG high: no dock power */
+	PMIC_CHG_UNKNOWN,  /* docked, but the charger didn't answer on I2C */
+	PMIC_CHG_READY,    /* docked, STAT 0: not charging */
+	PMIC_CHG_CHARGING, /* docked, STAT 1 */
+	PMIC_CHG_DONE,     /* docked, STAT 2 */
+	PMIC_CHG_FAULT,    /* docked, STAT 3 */
+};
+
+/* Read /PG and (when docked) the status register. Also refreshes pmic_charging(). */
+enum pmic_chg_state pmic_charge_state(void);
+
 /* LED supply on/off (LS/LDO in load-switch mode). */
 int pmic_led_supply(bool on);
 
