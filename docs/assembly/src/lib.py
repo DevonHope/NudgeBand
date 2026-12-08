@@ -2,9 +2,13 @@ import json, math
 import os
 H=os.path.abspath(os.path.join(os.path.dirname(__file__),'../../../hardware'))
 R=os.path.abspath(os.path.join(os.path.dirname(__file__),'r'))
-STL=dict(shell=f'/fs{H}/band/rev-e/case/wakeband-case-rev-e-shell.stl', cover=f'/fs{H}/band/rev-e/case/wakeband-case-rev-e-cover.stl',
-         dtop=f'/fs{H}/dock/rev-d/case/wakeband-dock-rev-d-top.stl', dtray=f'/fs{H}/dock/rev-d/case/wakeband-dock-rev-d-tray.stl',
-         cover_tilt=f'/fs{R}/cover-tilt.stl', dtop_tilt=f'/fs{R}/dtop-tilt.stl')   # tilted parts: python tilt.py
+STL=dict(shell=f'/fs{H}/band/rev-h/case/nudgeband-case-rev-h-shell.stl', cover=f'/fs{H}/band/rev-h/case/nudgeband-case-rev-h-cover.stl',
+         bar=f'/fs{H}/band/rev-h/case/nudgeband-case-rev-h-latch-bar.stl',
+         bar_print=f'/fs{H}/band/rev-h/case/nudgeband-case-rev-h-latch-bar-PRINT-standing.stl',
+         dtop=f'/fs{H}/dock/rev-e/case/wakeband-dock-rev-e-top.stl', dtray=f'/fs{H}/dock/rev-e/case/wakeband-dock-rev-e-tray.stl',
+         cover_tilt=f'/fs{R}/cover-tilt.stl')   # tilted cover: python tilt.py; jig models: python jigs.py
+for _n in ('jig-band', 'jig-dock', 'jig-band-pins', 'jig-dock-pins', 'jig-panel', 'jig-panel-up', 'jig-dock-board', 'jig-dock-board-up'):
+    STL[_n] = f'/fs{R}/{_n}.stl'
 C=dict(shell='#f4efe4', cover='#5bc0eb', dtop='#f4efe4', dtray='#3d5a80', pcb='#1f7a4a', gold='#e8b923', ic='#2b2d31',
        cap='#c8a878', res='#222222', steel='#a7adb5', brass='#d4a640', red='#d62828', black='#222222', N='#e63946', S='#1d70b8',
        cell='#c9d1da', lra='#9aa4ae', kapton='#e39a2b', foam='#f2f2f2', epoxy='#ffb703', carrier='#2e8b57')
@@ -98,13 +102,27 @@ def magnet(x,y,z0,d,t,down_pole,op=1):
 def band_magnets(dz=0,op=1):
     return magnet(112.5,-107.5,0.2+dz,4,1.5,'N',op)+magnet(120.5,-107.5,0.2+dz,4,1.5,'S',op)   # rev E: Ø4 x 1.5
 def dock_magnets(dz=0,op=1):
-    return magnet(112.5,-107.5,-1.72+dz,4,1.5,'N',op)+magnet(120.5,-107.5,-1.72+dz,4,1.5,'S',op)
+    return magnet(112.5,-107.5,-1.76+dz,4,1.5,'N',op)+magnet(120.5,-107.5,-1.76+dz,4,1.5,'S',op)   # rev E: 0.24 mm skin
     # x112.5: S up (top blue) -> bottom N red ; x120.5: N up -> bottom S
-def screw(dz=0):
-    return [dict(type='cyl',r=1.9,r2=1.0,h=1.2,pos=[136.6,-107.5,0.2+dz],color=C['steel'],metal=0.3,rough=0.3),
-            dict(type='cyl',r=1.0,h=4.8,pos=[136.6,-107.5,1.4+dz],color=C['steel'],metal=0.3,rough=0.3)]
-def insert(dz=0):
-    return [dict(type='cyl',r=1.65,h=3.0,pos=[136.6,-107.5,3.5+dz],color=C['brass'],metal=0.3,rough=0.3,seg=12,edgeAngle=20)]
+def shcs(x,y,zhead,length,up=True,dz=0):
+    """M2.5 hex socket cap screw (ISO 4762: head Ø4.5 x 2.5, 2 mm hex): bearing face at zhead, shank going up (band,
+    screwed in from the wrist face) or down (dock, from the top)"""
+    if up:
+        return [dict(type='cyl',r=2.25,h=2.5,pos=[x,y,zhead-2.5+dz],color=C['steel'],metal=0.3,rough=0.3,seg=32),
+                dict(type='cyl',r=1.0,h=0.06,pos=[x,y,zhead-2.53+dz],color='#333',edges=False,seg=6),
+                dict(type='cyl',r=1.25,h=length,pos=[x,y,zhead+dz],color=C['steel'],metal=0.3,rough=0.3)]
+    return [dict(type='cyl',r=2.25,h=2.5,pos=[x,y,zhead+dz],color=C['steel'],metal=0.3,rough=0.3,seg=32),
+            dict(type='cyl',r=1.0,h=0.06,pos=[x,y,zhead+2.5+dz],color='#333',edges=False,seg=6),
+            dict(type='cyl',r=1.25,h=length,pos=[x,y,zhead-length+dz],color=C['steel'],metal=0.3,rough=0.3)]
+def screw(dz=0):    # band: M2.5 x 5 from the wrist face, head in a 2.6 mm counterbore (bearing face z 2.6)
+    return shcs(136.6,-107.5,2.6,5.0,True,dz)
+def insert(dz=0):   # band: M2.5 x 4 brass heat-set insert in the shell boss, z 4.0 to 8.0
+    return [dict(type='cyl',r=1.8,h=4.0,pos=[136.6,-107.5,4.0+dz],color=C['brass'],metal=0.3,rough=0.3,seg=12,edgeAngle=20)]
+DSCREWS=((95.3,121.6),(139.5,93.1))   # dock rev E: back-left, front-right (KiCad x, y)
+def dock_screws(dz=0): return [o for x,y in DSCREWS for o in shcs(x,-y,-0.8,6.0,False,dz)]   # M2.5 x 6, heads 0.3 under the top
+def dock_inserts(dz=0): return [dict(type='cyl',r=1.8,h=4.0,pos=[x,-y,-6.15+dz],color=C['brass'],metal=0.3,rough=0.3,seg=12,edgeAngle=20) for x,y in DSCREWS]
+def latch_bar(op=1,dz=0): return [dict(type='stl',url=STL['bar'],color='#3a6ea5',opacity=op,pos=[0,0,dz],edgeAngle=35)]
+def jig(name,col,op=1,dz=0): return [dict(type='stl',url=STL[name],color=col,opacity=op,pos=[0,0,dz],edgeAngle=35)]
 def kapton(dz=0,op=0.55):
     return [dict(type='box',size=[29.8,14.4,0.06],pos=[100.3+14.9,-107.5,BB-0.03+dz],color=C['kapton'],opacity=op,edges=False)]
 def foam(dz=0):   # rev E: no foam; a thin double-sided tape strip over the two magnets holds the cell
@@ -118,7 +136,6 @@ def cover(op=1,dz=0):
     if dz: o['pos']=[0,0,dz]
     return [o]
 def cover_tilt(op=1): return [dict(type='stl',url=STL['cover_tilt'],color=C['cover'],opacity=op,edgeAngle=35)]
-def dock_top_tilt(op=1): return [dict(type='stl',url=STL['dtop_tilt'],color=C['dtop'],opacity=op,edgeAngle=35)]
 def dock_top(op=1,dz=0): return [dict(type='stl',url=STL['dtop'],color=C['dtop'],opacity=op,pos=[0,0,dz],edgeAngle=35)]
 def dock_tray(op=1,dz=0): return [dict(type='stl',url=STL['dtray'],color=C['dtray'],opacity=op,pos=[0,0,dz],edgeAngle=35)]
 def dock_pcb(dz=0): return board(DOCK,-6.34+dz,1.6)
@@ -129,7 +146,7 @@ def dock_pins(dz=0):
             dict(type='cyl',r=0.6,h=3.2,pos=[131.5,-y,-4.49+dz],color=C['gold'],metal=0.25),
             dict(type='cyl',r=0.4,h=2.15,pos=[131.5,-y,-1.3+dz],color='#f0d36a',metal=0.25)]   # tip on the band's tail at z 0.85
     return o
-FEET=[(x,y) for x in (96.35,140.95) for y in (100.5,119.6)]   # dock rev D (rev C positions; no screw)
+FEET=[(x,y) for x in (96.35,140.95) for y in (95.0,119.6)]   # dock rev E: front pair 5.5 mm further forward
 def feet(dz=0): return [dict(type='cyl',r=4,h=1.5,pos=[x,-y,-9.74+dz],color='#333333',rough=0.9) for x,y in FEET]
 def arrow(a,b,color='#e63946',r=0.45,head=None):
     d={'type':'arrow','from':a,'to':b,'color':color,'r':r,'noFit':True}

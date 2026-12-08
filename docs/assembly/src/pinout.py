@@ -65,5 +65,5 @@ ax.annotate('R203 pad: 2.0 V rail',(x,y),xytext=(108,117.0),fontsize=8.5,color=C
 x,y=padpos('C201','/VIN'); ax.add_patch(Circle((x,y),0.4,fc=C['VIN'],ec='k'))
 ax.annotate('C201 pad: VIN ~5 V docked',(x,y),xytext=(134,118.3),fontsize=8.5,color=C['VIN'],fontweight='bold',ha='center',arrowprops=dict(arrowstyle='-',color=C['VIN'],lw=0.8))
 ax.add_patch(Rectangle((109,102.6),4,4,fc='#ccc',ec='k')); ax.text(111,104.6,'U1',ha='center',va='center',fontsize=8)
-fig.text(0.5,0.01,'NudgeBand dock contacts. Pad and pin positions from hardware/band/rev-c/pcb (J601) and hardware/dock/rev-d/pcb (P1-P4).',ha='center',fontsize=8,color='#555')
+fig.text(0.5,0.01,'NudgeBand dock contacts. Pad and pin positions from hardware/band/rev-c/pcb (J601) and hardware/dock/rev-c/pcb (P1-P4).',ha='center',fontsize=8,color='#555')
 plt.tight_layout(rect=(0,0.02,1,1)); plt.savefig(sys.argv[2],dpi=150)

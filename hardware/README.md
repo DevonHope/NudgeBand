@@ -58,6 +58,7 @@ hardware/
 │   └── rev-e/               build this: rev C PCB, plate held by two sunk M2.5 screws at opposite corners
 │       ├── pcb/             copy of rev C's dock PCB (unchanged)
 │       └── case/            dock housing rev E (print)
+├── print-plates/x1c-rev-h/  one Bambu X1C plate with every printed part (band case rev H, dock rev E, both jigs)
 ├── jigs/                    3D-printed soldering jigs for the spring pins (band contact carrier + dock PCB)
 ├── reviews/                 design reviews (latest: 2026-11-08, two advisors per board)
 ├── strap/                   strap sewing patterns + printable TPU strap (tpu-rev-a)
@@ -76,6 +77,7 @@ hardware/
 | Band case, one-piece cover | [`band/rev-f/case/`](band/rev-f/case) | alternative: the hook lip is part of the cover (rev E pin windows) |
 | Dev shell (bring-up) | [`band/rev-h/case/nudgeband-case-rev-h-dev-shell.stl`](band/rev-h/case) | PETG in a bright colour, top face down: open roof for probing on the dock |
 | Dock top plate and tray | [`dock/rev-e/case/`](dock/rev-e/case) (`-top.stl`, `-tray.stl`) | PETG, flat faces down, no supports; 2 x M2.5 x 6 hex socket cap screws + 2 x M2.5 x 4 heat-set inserts |
+| Everything on one plate | [`print-plates/x1c-rev-h/`](print-plates/x1c-rev-h) | Bambu X1C, PETG, 0.08 mm layers: band case rev H + 3 latch bars, dock rev E, both jigs |
 | Pin soldering jigs | [`jigs/`](jigs) | PETG, seat face up, 0.08 or 0.16 mm layers; one for the carrier panel, one for the dock PCB |
 | Strap | [`strap/`](strap) | sewing pattern PDFs; TPU printed strap STLs in `strap/tpu-rev-a` |
 
