@@ -37,6 +37,10 @@ hardware/
 │   │   ├── pcb/             copy of rev C's board (unchanged)
 │   │   ├── case/            shell + wrist cover + latch bar + dev shell rev G
 │   │   └── contact-carrier/ same carrier as rev E (unchanged)
+│   ├── rev-h/               rev G with wider pin windows in the wrist cover (PCB and carrier unchanged)
+│   │   ├── pcb/             copy of rev C's board (unchanged)
+│   │   ├── case/            shell + wrist cover + latch bar + dev shell rev H
+│   │   └── contact-carrier/ same carrier as rev E (unchanged)
 │   └── archive/flex-rev-a/  early flex-PCB design (not built)
 ├── dock/                    the charging / programming dock
 │   ├── rev-a/
@@ -51,6 +55,7 @@ hardware/
 │   └── rev-d/               build this: rev C PCB, housing with a hook lip + snap clip
 │       ├── pcb/             copy of rev C's dock PCB (unchanged)
 │       └── case/            dock housing rev D (print)
+├── jigs/                    3D-printed soldering jigs for the spring pins (band contact carrier + dock PCB)
 ├── reviews/                 design reviews (latest: 2026-11-08, two advisors per board)
 ├── strap/                   strap sewing patterns + printable TPU strap (tpu-rev-a)
 └── tools/                   printcheck.py (printability check for the printed parts)
@@ -67,6 +72,8 @@ hardware/
 | Band shell | [`band/rev-f/case/nudgeband-case-rev-f-shell.stl`](band/rev-f/case) | PETG, top face down, no supports; M2.5 x 4 heat-set insert |
 | Wrist cover | [`band/rev-f/case/nudgeband-case-rev-f-cover.stl`](band/rev-f/case) | PETG, wrist face down, see its README for layer-strength settings; glue the Ø4 x 1.5 mm magnets in after printing; M2.5 x 5 socket cap screw |
 | Band case, alternative | [`band/rev-g/case/`](band/rev-g/case) | rev F with the hook as a separate latch bar printed standing on its end (strongest); print shell + cover + bar from rev G together |
+| Band case, wider pin windows | [`band/rev-h/case/`](band/rev-h/case) | rev G with one wider tapered window per pin pair in the wrist cover; print shell + cover + bar from rev H together |
+| Pin soldering jigs | [`jigs/`](jigs) | PETG, seat face up, 0.08 or 0.16 mm layers; one for the carrier panel, one for the dock PCB |
 | Dev shell (bring-up) | [`band/rev-f/case/nudgeband-case-rev-f-dev-shell.stl`](band/rev-f/case) | PETG in a bright colour, top face down: open roof for probing on the dock |
 | Dock top plate and tray | [`dock/rev-d/case/`](dock/rev-d/case) (`-top.stl`, `-tray.stl`) | PETG, flat faces down, no supports; no screws |
 | Strap | [`strap/`](strap) | sewing pattern PDFs; TPU printed strap STLs in `strap/tpu-rev-a` |
