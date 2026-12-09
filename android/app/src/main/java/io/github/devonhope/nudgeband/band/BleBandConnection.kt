@@ -215,15 +215,23 @@ class BleBandConnection(private val context: Context) : BandConnection {
         val g = gatt ?: throw BandException("Not connected")
         // The band's services change between firmware versions; don't trust Android's cache.
         refreshCache(g)
-        delay(300)
-        val services = CompletableDeferred<Unit>()
-        servicesWait = services
-        try {
-            if (!g.discoverServices()) throw BandException("Bluetooth refused to look up services")
-            withTimeout(15_000) { services.await() }
-            Log.i(TAG, "services found")
-        } finally {
-            servicesWait = null
+        // refresh() works in the background: a discovery right after it can come back empty
+        // ("This device is not a NudgeBand", 2026-12-09). Wait, and look again before giving up.
+        for (attempt in 1..DISCOVERY_ATTEMPTS) {
+            delay(if (attempt == 1) 600L else 1_000L * attempt)
+            val services = CompletableDeferred<Unit>()
+            servicesWait = services
+            try {
+                if (!g.discoverServices()) throw BandException("Bluetooth refused to look up services")
+                withTimeout(15_000) { services.await() }
+                Log.i(TAG, "services found")
+                return
+            } catch (e: NotNudgeBandException) {
+                Log.w(TAG, "discovery $attempt: no NudgeBand service yet (${g.services.size} services)")
+                if (attempt == DISCOVERY_ATTEMPTS) throw BandException("This device is not a NudgeBand")
+            } finally {
+                servicesWait = null
+            }
         }
     }
 
@@ -493,7 +501,7 @@ class BleBandConnection(private val context: Context) : BandConnection {
             } else if (status != BluetoothGatt.GATT_SUCCESS) {
                 servicesWait?.completeExceptionally(GattStatusException(status, "Service lookup failed (status $status)"))
             } else {
-                servicesWait?.completeExceptionally(BandException("This device is not a NudgeBand"))
+                servicesWait?.completeExceptionally(NotNudgeBandException())
             }
         }
 
@@ -530,8 +538,11 @@ class BleBandConnection(private val context: Context) : BandConnection {
         }
     }
 
+    private class NotNudgeBandException : BandException("This device is not a NudgeBand")
+
     private companion object {
         const val TAG = "NudgeBand"
+        const val DISCOVERY_ATTEMPTS = 3
         const val MAX_ATTEMPTS = 3
         /** 133 generic GATT error, 0x08 supervision timeout, 0x3E connection failed to be established,
          *  0x22 LMP response timeout; 0x05 / 0x0F / 137 an operation beat the link's encryption. */
