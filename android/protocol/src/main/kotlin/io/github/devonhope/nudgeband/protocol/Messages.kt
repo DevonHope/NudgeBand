@@ -114,6 +114,17 @@ enum class WakeReason(val code: Int, val label: String) {
     }
 }
 
+/** Motor self-check: did the band's motion sensor feel its last buzz? (Status byte 11) */
+enum class MotorCheck(val code: Int, val label: String) {
+    UNKNOWN(0, "Not checked yet"),
+    FELT(1, "Working (the sensor felt it)"),
+    NOT_FELT(2, "Not felt: check the motor");
+
+    companion object {
+        fun fromCode(c: Int) = entries.firstOrNull { it.code == c } ?: UNKNOWN
+    }
+}
+
 /** Status characteristic (0x0004). */
 data class BandStatus(
     val state: BandState = BandState.IDLE,
@@ -131,6 +142,8 @@ data class BandStatus(
     val lastWakeReason: WakeReason = WakeReason.NONE,
     val lastWakeUtc: Long = 0,
     val storedEpochs: Int = 0,
+    /** Did the motion sensor feel the last buzz? Older firmware always sends 0 (unknown). */
+    val motorCheck: MotorCheck = MotorCheck.UNKNOWN,
 ) {
     val firmwareVersion get() = "$firmwareMajor.$firmwareMinor"
 
@@ -147,7 +160,7 @@ data class BandStatus(
         return ByteWriter(SIZE)
             .u8(VERSION).u8(state.code).u8(batteryPercent).u8(flags)
             .u32(nextAlarmUtc).u8(firmwareMajor).u8(firmwareMinor)
-            .u8(lastWakeReason.code).u8(0).u32(lastWakeUtc).u16(storedEpochs).bytes
+            .u8(lastWakeReason.code).u8(motorCheck.code).u32(lastWakeUtc).u16(storedEpochs).bytes
     }
 
     companion object {
@@ -166,7 +179,7 @@ data class BandStatus(
             val major = r.u8()
             val minor = r.u8()
             val reason = WakeReason.fromCode(r.u8())
-            r.u8()
+            val motor = MotorCheck.fromCode(r.u8())
             return BandStatus(
                 state = state, batteryPercent = battery,
                 docked = flags and 1 != 0, charging = flags and 2 != 0,
@@ -174,6 +187,7 @@ data class BandStatus(
                 logHasData = flags and 16 != 0, alarmSaved = flags and 32 != 0,
                 nextAlarmUtc = next, firmwareMajor = major, firmwareMinor = minor,
                 lastWakeReason = reason, lastWakeUtc = r.u32(), storedEpochs = r.u16(),
+                motorCheck = motor,
             )
         }
     }

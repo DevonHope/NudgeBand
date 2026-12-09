@@ -49,6 +49,8 @@ class MockBand(
         private set
     private var state = BandState.IDLE
     private var lastWakeReason = WakeReason.NONE
+    /** The simulated motor always works. */
+    private var motorCheck = MotorCheck.UNKNOWN
     private var lastWakeUtc = 0L
     private val epochs = mutableListOf<Epoch>()
     private val events = mutableListOf<LogPacket.Event>()
@@ -68,6 +70,7 @@ class MockBand(
         firmwareMajor = firmwareMajor,
         firmwareMinor = firmwareMinor,
         lastWakeReason = lastWakeReason,
+        motorCheck = motorCheck,
         lastWakeUtc = lastWakeUtc,
         storedEpochs = epochs.size,
     )
@@ -127,6 +130,7 @@ class MockBand(
                     indicate(ControlResponse(cmd.opcode, ControlResult.INVALID_PARAMETER)); return
                 }
                 indicate(ControlResponse(cmd.opcode, ControlResult.OK))
+                motorCheck = MotorCheck.FELT
                 onBuzz(cmd.intensity, cmd.seconds)
             }
             ControlCommand.StopBuzz, ControlCommand.Identify -> indicate(ControlResponse(cmd.opcode, ControlResult.OK))
@@ -172,6 +176,7 @@ class MockBand(
         lastWakeReason = WakeReason.TEST_BUZZ
         lastWakeUtc = clock()
         notifyStatus()
+        motorCheck = MotorCheck.FELT
         onBuzz(alarm.intensity, alarm.buzzSeconds)
     }
 

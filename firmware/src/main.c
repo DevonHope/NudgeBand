@@ -19,6 +19,7 @@
 #include "board_io.h"
 #include "charge_led.h"
 #include "haptics.h"
+#include "motor_check.h"
 #include "led.h"
 #include "pmic.h"
 #include "smartwake.h"
@@ -46,6 +47,9 @@ static uint32_t last_wake_utc;
 
 static struct smartwake sw;
 static struct activity_acc acc;
+/* Motor self-check: verdict of the last buzz (enum motor_check_result), shown in Status. */
+static struct motor_check mcheck;
+static uint8_t motor_result = MOTOR_CHECK_UNKNOWN;
 
 static void repeat_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(repeat_work, repeat_fn);
@@ -186,7 +190,7 @@ void band_get_status(struct nb_status *st)
 	st->fw_major = FW_MAJOR;
 	st->fw_minor = FW_MINOR;
 	st->last_wake_reason = last_wake_reason;
-	st->reserved = 0;
+	st->motor_check = motor_result;
 	st->last_wake_utc = last_wake_utc;
 	st->stored_epochs = sw.n; /* RAM only for now (TODO.md 3.4) */
 	k_mutex_unlock(&lock);
@@ -432,12 +436,14 @@ int main(void)
 		gpio_init_callback(&acc_cb, acc_int1_isr, BIT(io_acc_int1.pin));
 		gpio_add_callback_dt(&io_acc_int1, &acc_cb);
 		activity_reset(&acc);
+		motor_check_init(&mcheck);
 		(void)accel_start();
 	}
 
 	epoch_end_ms = k_uptime_get() + EPOCH_S * 1000;
 	uint32_t epochs = 0;
 	bool streaming = false;
+	bool buzz_prev = false;
 
 	for (;;) {
 		/* The FIFO interrupt normally wakes us every 2 s; the timeout covers a missed one. */
@@ -459,12 +465,33 @@ int main(void)
 
 		int n = accel_read_fifo(batch, ARRAY_SIZE(batch));
 
+		/*
+		 * A batch covers about 2 s: count it as buzz if the motor ran at its start or end.
+		 * Buzz samples go to the motor check and are left out of the movement measure, so
+		 * the alarm (or a test buzz in the night) doesn't count as the sleeper moving.
+		 */
+		bool busy = haptics_busy();
+		bool in_buzz = busy || buzz_prev;
+
 		if (n > 0) {
-			activity_add(&acc, batch, (uint32_t)n);
+			motor_check_add(&mcheck, batch, (uint32_t)n, in_buzz);
+			if (in_buzz) {
+				acc.have_prev = false; /* don't count the jump across the buzz either */
+			} else {
+				activity_add(&acc, batch, (uint32_t)n);
+			}
 			if (streaming) {
 				ble_motion_send(batch, n);
 			}
 		}
+		if (buzz_prev && !busy) {
+			static const char *const verdict[] = {"unknown", "felt", "NOT felt"};
+
+			motor_result = (uint8_t)motor_check_finish(&mcheck);
+			LOG_INF("motor check: %s", verdict[motor_result]);
+			ble_status_changed();
+		}
+		buzz_prev = busy;
 		/* TODO(TODO.md 3.1): mark epochs as "no data" (0xFFFF) while docked or off the wrist. */
 		while (k_uptime_get() >= epoch_end_ms) {
 			end_of_epoch(activity_end_epoch(&acc));

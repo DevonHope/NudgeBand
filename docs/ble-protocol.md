@@ -130,7 +130,7 @@ sample rate, the band samples at 12.5 Hz, and the motor's shaking looks like tap
 | 8 | u8 | firmware major | |
 | 9 | u8 | firmware minor | |
 | 10 | u8 | last wake reason | 0 none, 1 light sleep, 2 window ended (deadline), 3 test buzz, 4 exact alarm |
-| 11 | u8 | reserved | 0 |
+| 11 | u8 | motor check | did the motion sensor feel the last buzz: 0 unknown (no buzz yet, too short, or the wrist moved too much to tell), 1 felt, 2 not felt (motor or driver problem). Older firmware sends 0 |
 | 12 | u32 | last wake UTC | 0 if none |
 | 16 | u16 | stored log epochs | number of 30 s epochs in flash |
 
@@ -213,6 +213,16 @@ N fits the MTU: N = (MTU - 3 - 9) / 2, so 5 at the default MTU of 23 and 117 at 
 The app checks that sequence numbers have no gaps and that the END count matches; if not, it asks
 again.
 
+### Motor check and buzz masking
+
+The motor (about 235 Hz) shows up at 12.5 Hz as extra jitter between motion samples. During every
+buzz (alarm, repeat, test) the band counts sample-to-sample changes of 200 mg or more (full
+drive measured 1180-2189 mg against 12-19 mg at rest; a ramp below ~70 % doesn't show): 3 or
+more = felt, unless the wrist was already moving a lot. As a fallback, a mean change of at least
+30 mg and 3x the quiet baseline also counts as felt. The result goes in Status
+byte 11 and the band log. Samples taken while the motor runs are left out of the movement
+measure, so a buzz never counts as the sleeper moving.
+
 ### Motion (`0x0008`, debug)
 
 Live accelerometer readings for the app's Test tab. Off unless the app turns on notifications;
@@ -255,3 +265,5 @@ All numbers are first guesses and will be tuned from real nights.
   `0x07` TEST_ALARM (full wake-up after a delay).
 - fw 0.9: advertising manufacturer data with a "time sync wanted" flag; the app syncs the clock in
   the background when it is set. Small Time corrections no longer re-arm the alarm.
+- Motor check (after fw 0.9): Status byte 11 (was reserved) reports whether the motion sensor
+  felt the last buzz; buzz samples are masked out of the activity measure.
