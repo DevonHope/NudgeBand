@@ -77,7 +77,7 @@ jobs:
       - name: Check key Kconfig options
         run: |
           set -e
-          for opt in "CONFIG_BT_CTLR_ASSERT_OVERHEAD_START is not set" "CONFIG_NRF_RRAM_WRITE_BUFFER_SIZE=1"; do
+          for opt in "CONFIG_BT_CTLR_ASSERT_OVERHEAD_START is not set" "CONFIG_SOC_FLASH_NRF_RADIO_SYNC_NONE=y"; do
             grep -qx "# $opt" build/zephyr/.config || grep -qx "$opt" build/zephyr/.config || { echo "missing: $opt"; exit 1; }
           done
           if grep -q "Actual EVENT_OVERHEAD_START_US" build/zephyr/zephyr.elf; then echo "overhead assert still built in"; exit 1; fi
