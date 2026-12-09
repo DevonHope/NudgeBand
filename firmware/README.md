@@ -26,6 +26,7 @@ firmware/
 │   ├── accel.c              LIS2DW12 motion sensor
 │   ├── haptics.c            DRV2605L motor driver
 │   ├── led.c                IS31FL3193 LED driver
+│   ├── charge_led.c         charging light on the dock (amber / green / red)
 │   ├── pmic.c               BQ25125 charger
 │   └── board_io.c           board GPIOs
 └── tests/host/              unit tests that run on a PC

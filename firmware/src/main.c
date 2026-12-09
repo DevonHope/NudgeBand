@@ -13,6 +13,7 @@
 #include "ble.h"
 #include "battery.h"
 #include "board_io.h"
+#include "charge_led.h"
 #include "haptics.h"
 #include "led.h"
 #include "pmic.h"
@@ -211,9 +212,14 @@ static void identify_fn(struct k_work *w)
 	ARG_UNUSED(w);
 	bool on = (identify_step % 2) == 0;
 
+	if (identify_step == 0) {
+		charge_led_hold(true);
+	}
 	(void)led_set(0, 0, on ? 128 : 0);
 	if (++identify_step < 4) {
 		k_work_reschedule(&identify_work, K_MSEC(250));
+	} else {
+		charge_led_hold(false); /* back to the charging light if docked */
 	}
 }
 
@@ -269,6 +275,9 @@ static void battery_refresh(void)
 	if (pct <= 100) {
 		(void)bt_bas_set_battery_level(pct);
 	}
+	if (docked != last_docked) {
+		charge_led_kick(); /* backup for a missed /PG edge */
+	}
 	if (pct != last_pct || docked != last_docked || charging_now != last_charging) {
 		last_pct = pct;
 		last_docked = docked;
@@ -300,6 +309,7 @@ int main(void)
 	}
 	(void)pmic_init();
 	(void)led_init();
+	(void)charge_led_init();
 	(void)haptics_init();
 	err = accel_init();
 	(void)ble_init();

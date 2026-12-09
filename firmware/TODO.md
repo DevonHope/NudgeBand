@@ -86,7 +86,12 @@ Do these on one board at a time, in order, powered from the dock.
 - [~] **2.4** IS31FL3193 LED driver (`led.c`).
   - [x] Registers checked against the IS31FL3193D datasheet; 5 mA current code. The address is
     probed (0x68, else 0x6B) and logged at boot.
-  - [ ] Status colours: charging (on the dock), charged, low battery, pairing, identify (blink).
+  - [~] Charging light (`charge_led.c`, fw 0.5): on the dock amber = charging (also shown when
+    /PG says docked but the charger doesn't answer), green = charge done, red = charger fault.
+    Driven by /PG edges (300 ms debounce) and a 5 s poll while docked. Off the dock it's off.
+    Check on hardware: colours and brightness, no blink at each poll, light follows the pogo
+    contact.
+  - [ ] Other status colours: low battery, pairing.
     Off the dock the LED stays off to save power.
 - [ ] **2.5** Brown-out and low battery: stop tracking and buzzing below a safe voltage; the BQ
   cuts off at 3.0 V by itself.

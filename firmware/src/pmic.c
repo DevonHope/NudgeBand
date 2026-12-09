@@ -75,9 +75,17 @@ int pmic_init(void)
 	/* On the dock the BQ talks I2C anyway (VIN present), so this works either way. */
 	uint8_t fault = 0, ts = 0;
 
-	err = rd(REG_STATUS, &st);
-	err = err ?: rd(REG_FAULT, &fault);
-	err = err ?: rd(REG_TS, &ts);
+	/* Retry: on some boots the first transfer got no answer (bring-up, 2026-12-08). */
+	for (int i = 0; i < 3; i++) {
+		err = rd(REG_STATUS, &st);
+		err = err ?: rd(REG_FAULT, &fault);
+		err = err ?: rd(REG_TS, &ts);
+		if (!err) {
+			break;
+		}
+		LOG_WRN("no answer at 0x%02x (%d), retrying", ADDR, err);
+		k_msleep(10);
+	}
 	if (cd) {
 		cd_low();
 	}
@@ -145,6 +153,27 @@ int pmic_update(void)
 	return err;
 }
 
+enum pmic_chg_state pmic_charge_state(void)
+{
+	static const enum pmic_chg_state from_stat[] = {PMIC_CHG_READY, PMIC_CHG_CHARGING,
+							PMIC_CHG_DONE, PMIC_CHG_FAULT};
+	enum pmic_chg_state s;
+	uint8_t st = 0;
+	int err;
+
+	if (!pmic_docked()) {
+		charging = false;
+		return PMIC_CHG_UNDOCKED;
+	}
+	/* Docked: VIN is present, so I2C works with /CD low; /CD stays low (high stops charging). */
+	k_mutex_lock(&pmic_lock, K_FOREVER);
+	err = rd(REG_STATUS, &st);
+	k_mutex_unlock(&pmic_lock);
+	s = err ? PMIC_CHG_UNKNOWN : from_stat[STATUS_STAT(st)];
+	charging = (s == PMIC_CHG_CHARGING);
+	return s;
+}
+
 uint8_t pmic_battery_pct(void)
 {
 	return battery_pct;
@@ -174,16 +203,24 @@ int pmic_led_supply(bool on)
 	 * The LS/LDO output powers up as a 1.8 V LDO, too low for the LED (blue and green need about
 	 * 3 V). Set the load-switch code once with the output off, then switch it with LSCTRL. In Hi-Z
 	 * (/CD low) the watchdog is off and the setting stays. On the dock the write puts the charger
-	 * in host mode; its watchdog returns it to defaults 50 s later, so write again each time.
+	 * in host mode; its watchdog returns it to defaults 50 s later, so check again each time.
 	 */
 	if (!ls_mode_set || pmic_docked()) {
 		uint8_t back = 0;
-		bool cd;
+		bool wrote = false;
+		bool cd = cd_high();
 
-		gpio_pin_set_dt(&io_ls_ctrl, 0);
-		cd = cd_high();
-		err = wr(REG_LS_LDO, LS_LDO_SWITCH);
-		err = err ?: rd(REG_LS_LDO, &back);
+		/*
+		 * Already in load-switch mode (e.g. the charging light re-checking every few seconds):
+		 * leave it, so the output isn't switched off and on (a visible blink). Otherwise the
+		 * code may only change with the output off.
+		 */
+		if (rd(REG_LS_LDO, &back) != 0 || (back & 0xFC) != LS_LDO_SWITCH) {
+			gpio_pin_set_dt(&io_ls_ctrl, 0);
+			err = wr(REG_LS_LDO, LS_LDO_SWITCH);
+			err = err ?: rd(REG_LS_LDO, &back);
+			wrote = true;
+		}
 		if (cd) {
 			cd_low();
 		}
@@ -191,6 +228,8 @@ int pmic_led_supply(bool on)
 			LOG_WRN("LS/LDO setup failed (err %d, reg 0x%02x)", err, back);
 		} else {
 			ls_mode_set = !pmic_docked();
+		}
+		if (wrote && !err && (back & 0xFC) == LS_LDO_SWITCH) {
 			LOG_INF("LED supply in load-switch mode (reg 0x07 = 0x%02x)", back);
 		}
 	}

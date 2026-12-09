@@ -15,6 +15,7 @@ target_sources(app PRIVATE
 	src/accel.c
 	src/haptics.c
 	src/led.c
+	src/charge_led.c
 	src/pmic.c
 	src/ble.c
 	# hardware-independent, also built by tests/host
