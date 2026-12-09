@@ -32,4 +32,7 @@ enum nb_cp_result band_test_alarm(uint8_t delay_s);
 /* Debug: the app wants live motion samples (Motion characteristic notifications on/off). */
 void band_motion_stream(bool on);
 
+/* Dock or charge state changed: refresh battery + Status soon (from any thread). */
+void band_power_changed(void);
+
 #endif

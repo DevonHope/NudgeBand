@@ -262,6 +262,14 @@ enum nb_cp_result band_test_alarm(uint8_t delay_s)
 	return r;
 }
 
+static atomic_t power_changed;
+
+void band_power_changed(void)
+{
+	atomic_set(&power_changed, 1);
+	k_sem_give(&fifo_ready);
+}
+
 void band_motion_stream(bool on)
 {
 	atomic_set(&motion_want, on ? 1 : 0);
@@ -412,6 +420,10 @@ int main(void)
 	for (;;) {
 		/* The FIFO interrupt normally wakes us every 2 s; the timeout covers a missed one. */
 		(void)k_sem_take(&fifo_ready, K_SECONDS(3));
+
+		if (atomic_cas(&power_changed, 1, 0)) {
+			battery_refresh(); /* docked/undocked or charging changed: notify the app */
+		}
 
 		bool want = atomic_get(&motion_want) != 0;
 
