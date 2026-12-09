@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -66,8 +67,8 @@ fun DebugScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
             Text("Connect to a band on the Band tab first.")
             return@Column
         }
+        AlarmTestCard(vm) // first, so Stop is on screen without scrolling
         MotionCard(vm, connection.canStreamMotion)
-        AlarmTestCard(vm)
     }
 }
 
@@ -167,6 +168,40 @@ private fun AlarmTestCard(vm: BandViewModel) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Alarm test", style = MaterialTheme.typography.titleMedium)
+            // Fixed layout (device test 2026-12-09): nothing is inserted or removed while a test
+            // runs, so the buttons never move under a finger, and Stop sits at the top.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        vm.testAlarm(delaySeconds)
+                        now = System.currentTimeMillis()
+                        firesAt = now + delaySeconds * 1000L
+                    },
+                    enabled = !busy && !waking && firesAt <= now,
+                ) { Text("Test alarm") }
+                Button(
+                    onClick = { firesAt = 0L; vm.dismiss() },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) { Text("Stop alarm") }
+            }
+            Text(
+                when {
+                    waking -> "Band: ${state?.label}"
+                    firesAt > now -> "Alarm in ${(firesAt - now + 999) / 1000} s"
+                    else -> "Band: ${state?.label ?: "..."}"
+                },
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text("Start in $delaySeconds s")
+            Slider(
+                value = delaySeconds.toFloat(),
+                onValueChange = { delaySeconds = it.roundToInt() },
+                valueRange = 0f..60f,
+                steps = 11,
+            )
             Text(
                 "Runs the band's real wake-up with your saved alarm settings: the ramp, the buzz and " +
                     "the repeats. Your saved alarm time doesn't change. Stop it here or on the band.",
@@ -177,31 +212,10 @@ private fun AlarmTestCard(vm: BandViewModel) {
                 InfoRow("Ramp / buzz", "${it.rampSeconds} s / ${it.buzzSeconds} s")
                 InfoRow("Repeats", if (it.maxRepeats == 0) "None" else "${it.maxRepeats} x every ${it.repeatMinutes} min")
             }
-            InfoRow("Band now", state?.label ?: "...")
-            status?.let {
-                if (it.lastWakeReason == WakeReason.TEST_BUZZ) InfoRow("Last test", formatTime(it.lastWakeUtc))
-            }
-            if (firesAt > now && !waking) {
-                Text("Alarm in ${((firesAt - now + 999) / 1000)} s", style = MaterialTheme.typography.titleLarge)
-            }
-            Text("Start in $delaySeconds s")
-            Slider(
-                value = delaySeconds.toFloat(),
-                onValueChange = { delaySeconds = it.roundToInt() },
-                valueRange = 0f..60f,
-                steps = 11,
+            InfoRow(
+                "Last test",
+                status?.takeIf { it.lastWakeReason == WakeReason.TEST_BUZZ }?.let { formatTime(it.lastWakeUtc) } ?: "None yet",
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        vm.testAlarm(delaySeconds)
-                        now = System.currentTimeMillis()
-                        firesAt = now + delaySeconds * 1000L
-                    },
-                    enabled = !busy && !waking,
-                ) { Text("Test alarm") }
-                OutlinedButton(onClick = { firesAt = 0L; vm.dismiss() }) { Text("Stop alarm") }
-            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { vm.testBuzz(150) }, enabled = !busy) { Text("Quick buzz") }
                 OutlinedButton(onClick = vm::identify, enabled = !busy) { Text("Blink LED") }

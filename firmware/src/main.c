@@ -526,7 +526,7 @@ static void end_of_epoch(uint16_t activity)
 }
 
 /* Battery and dock state: refresh, push to the Battery service, notify Status on a change. */
-#define BATTERY_EVERY_EPOCHS 4 /* 2 min */
+#define BATTERY_EVERY_EPOCHS 1 /* every 30 s (user, 2026-12-09); Status is notified only on a change */
 
 static void battery_refresh(void)
 {
