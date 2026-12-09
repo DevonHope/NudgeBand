@@ -29,7 +29,12 @@ tested now.
 
 - Pair with **LE Secure Connections, Just Works**, and bond on first connect.
 - All NudgeBand characteristics except Status need an **encrypted** link for writes.
-- The band keeps one bond. A long press on the dock button (or `LOG_CLEAR` with a flag, TBD) clears it.
+- The band keeps one bond. A new phone, or a phone that lost its keys, can pair again without
+  clearing it first (fw 0.8: the new pairing replaces the stored bond).
+- The app waits for pairing to finish before its first write (one Android prompt), clears
+  Android's cached service table on each connect (the table changes between firmware versions),
+  and if the phone's bond is stale (band erased or reflashed) it removes it and pairs again once.
+  It retries a connect that fails with GATT error 133 up to 3 times.
 
 ## Services
 
