@@ -17,6 +17,7 @@ import io.github.devonhope.nudgeband.protocol.ControlCommand
 import io.github.devonhope.nudgeband.protocol.ControlResult
 import io.github.devonhope.nudgeband.protocol.MotionSample
 import io.github.devonhope.nudgeband.protocol.SleepLog
+import io.github.devonhope.nudgeband.sync.TimeSyncScan
 import io.github.devonhope.nudgeband.update.AppUpdater
 import io.github.devonhope.nudgeband.update.ReleaseInfo
 import android.util.Log
@@ -75,6 +76,7 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     fun setUseSimulator(on: Boolean) {
         if (on == _useSimulator.value) return
         stopMotion()
+        if (on) TimeSyncScan.unregister(getApplication())
         _connection.value.close()
         _useSimulator.value = on
         prefs.edit().putBoolean(KEY_SIMULATOR, on).apply()
@@ -97,6 +99,7 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         _connection.value.connect(band)
         if (!_connection.value.isSimulated) {
             prefs.edit().putString(KEY_NAME, band.name).putString(KEY_ADDRESS, band.address).apply()
+            TimeSyncScan.register(getApplication(), band.address)
         }
         _message.value = "Connected to ${band.name}" + syncAlarm()
     }
@@ -116,6 +119,12 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     fun onAppForeground(hasPermissions: Boolean) {
         foreground = true
         if (!hasPermissions) return
+        if (!_useSimulator.value) savedBandAddress?.let { TimeSyncScan.register(getApplication(), it) }
+        if (bleLinkWatch == null) {
+            bleLinkWatch = viewModelScope.launch {
+                ble.link.collect { TimeSyncScan.appConnected = it is LinkState.Connected }
+            }
+        }
         if (linkWatch == null) {
             // The band dropped while the app is open: start trying again in the background.
             linkWatch = viewModelScope.launch {
@@ -127,6 +136,10 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         startAutoReconnect()
     }
     private var linkWatch: Job? = null
+    private var bleLinkWatch: Job? = null
+
+    /** When the band last had its clock set by the background sync (0 = never). */
+    fun lastBackgroundTimeSync(): Long = TimeSyncScan.lastSyncMs(getApplication())
 
     fun onAppBackground() {
         foreground = false

@@ -22,8 +22,17 @@ tested now.
 | --- | --- |
 | Name (scan response) | `NudgeBand-XXXX` (last 2 bytes of the device address, hex), or the name set through the Name characteristic |
 | Advertised service | NudgeBand service UUID (128-bit), in the advertising packet |
+| Manufacturer data (fw 0.9+) | company `0xFFFF` (no-company test id), then `0x4E` ("N"), then u8 flags. Bit 0 = time sync wanted: clock unset, or not set for 6 h. In the advertising packet (27 of 31 bytes used) |
 | Interval | about 1 s when not connected (tune for battery later), faster for 30 s after leaving the dock |
 | Connectable | yes |
+
+### Background time sync
+
+The band can't connect to the phone, so it asks: while bit 0 is set, the app's background scan
+(Android `BluetoothLeScanner.startScan` with a `PendingIntent`, filtered on the saved band's address
+and this flag) wakes the app, which connects without opening, writes Time and disconnects. Any
+Time write clears the flag. A Time write that moves the clock by less than 2 minutes in the same
+time zone does not re-arm the alarm, so a sync in the night keeps the smart-wake history.
 
 ## Security
 
@@ -236,3 +245,5 @@ All numbers are first guesses and will be tuned from real nights.
   Smart-wake rule replaced with the firmware's median-threshold rule; band-side dismiss is TBD.
 - fw 0.9 (2026-12-09): Motion characteristic `0x0008` (debug stream, notify) and control opcode
   `0x07` TEST_ALARM (full wake-up after a delay).
+- fw 0.9: advertising manufacturer data with a "time sync wanted" flag; the app syncs the clock in
+  the background when it is set. Small Time corrections no longer re-arm the alarm.

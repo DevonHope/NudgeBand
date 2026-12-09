@@ -69,6 +69,16 @@ enum nb_state {
 #define NB_FLAG_LOG_HAS_DATA   0x10
 #define NB_FLAG_ALARM_SAVED    0x20 /* the alarm was set by the app (kept in flash), not the default */
 
+/*
+ * Advertising: manufacturer data (company 0xFFFF, the "no company" test id) "N", flags.
+ * Flag bit 0 asks the paired phone to connect and set the time (clock unset or not synced for
+ * NB_TIME_SYNC_EVERY_S). The app scans for it in the background.
+ */
+#define NB_ADV_COMPANY         0xFFFF
+#define NB_ADV_MAGIC           0x4E
+#define NB_ADV_FLAG_TIME_SYNC  0x01
+#define NB_TIME_SYNC_EVERY_S   (6u * 3600u)
+
 enum nb_wake_reason {
 	NB_WAKE_NONE = 0,
 	NB_WAKE_LIGHT_SLEEP = 1,

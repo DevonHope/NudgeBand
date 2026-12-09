@@ -25,6 +25,9 @@
 
     <!-- App updates: read this project's public GitHub releases and install the APK the user picks. -->
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Background time sync: put the band scan back after a reboot. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Not required: the app still opens (with the simulated band) on phones without Bluetooth LE. -->
@@ -51,5 +54,17 @@
         <receiver
             android:name=".update.InstallResultReceiver"
             android:exported="false" />
+        <!-- Background time sync (sync/TimeSync.kt): the system's scan wakes it with results. -->
+        <receiver
+            android:name=".sync.TimeSyncReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".sync.TimeSyncBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

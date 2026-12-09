@@ -170,6 +170,8 @@ private fun ConnectedCard(name: String, canRename: Boolean, status: BandStatus?,
                     InfoRow("Last wake", "${formatTime(status.lastWakeUtc)}, ${status.lastWakeReason.label.lowercase()}")
                 }
                 InfoRow("Firmware", status.firmwareVersion)
+                val bgSync = remember { vm.lastBackgroundTimeSync() }
+                if (bgSync > 0) InfoRow("Clock synced in background", "${formatDate(bgSync / 1000)}, ${formatTime(bgSync / 1000)}")
                 if (!status.timeSet) Text("The band's clock is not set yet.", color = MaterialTheme.colorScheme.error)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
