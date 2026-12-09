@@ -85,11 +85,17 @@ static void rearm_locked(void)
 void band_set_time(const struct nb_time *t)
 {
 	k_mutex_lock(&lock, K_FOREVER);
+	/* The app writes the time on every connect, and auto-reconnect can connect at night.
+	 * A small correction must not re-arm, because that wipes tonight's smart-wake history. */
+	uint32_t before = time_set ? band_now_utc() : 0;
+	int32_t drift = (int32_t)(t->utc - before);
+	bool small = time_set && t->tz_offset_min == tz_offset_min && drift > -120 && drift < 120;
+
 	utc_at_set = t->utc;
 	uptime_at_set_ms = k_uptime_get();
 	tz_offset_min = t->tz_offset_min;
 	time_set = true;
-	if (state == NB_STATE_IDLE || state == NB_STATE_TRACKING) {
+	if (!small && (state == NB_STATE_IDLE || state == NB_STATE_TRACKING)) {
 		rearm_locked();
 	}
 	k_mutex_unlock(&lock);
