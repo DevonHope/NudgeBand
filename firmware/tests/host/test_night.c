@@ -206,6 +206,10 @@ static void test_dismiss_in_window(void)
 	CHECK(alarm_next_pending_utc(&a, dismiss_at, 0, today) == today + DAY);
 	/* After the deadline too (repeats ended at 07:58). */
 	CHECK(alarm_next_pending_utc(&a, today + 13u * 60u, 0, today) == today + DAY);
+	/* Reset (re-arm + save the night) 1 h after the alarm time, not at the dismiss. */
+	CHECK(!alarm_reset_due(today, dismiss_at));
+	CHECK(!alarm_reset_due(today, today + 3599u));
+	CHECK(alarm_reset_due(today, today + 3600u));
 	/* Nothing done yet: normal next alarm. */
 	CHECK(alarm_next_pending_utc(&a, dismiss_at, 0, 0) == today);
 	/* Alarm moved later the same morning after waking (08:30): that one still rings. */

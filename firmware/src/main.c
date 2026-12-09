@@ -228,8 +228,8 @@ void band_set_alarm(const struct nb_alarm_cfg *cfg)
 	k_mutex_lock(&lock, K_FOREVER);
 	alarm_cfg = *cfg;
 	alarm_saved = true;
-	if (state != NB_STATE_WAKING && state != NB_STATE_WAIT_REPEAT) {
-		rearm_locked();
+	if (state != NB_STATE_WAKING && state != NB_STATE_WAIT_REPEAT && state != NB_STATE_DONE) {
+		rearm_locked(); /* while DONE, the new alarm is armed at the reset */
 	}
 	k_mutex_unlock(&lock);
 	/* Keep it across resets; the RAM copy is already in use if the write fails. */
@@ -320,9 +320,10 @@ static void repeat_fn(struct k_work *w)
 	if (state == NB_STATE_WAKING) {
 		if (repeats_left == 0 || alarm_cfg.repeat_min == 0) {
 			if (last_wake_reason != NB_WAKE_TEST) {
-				close_night_locked();
+				state = NB_STATE_DONE; /* re-arms 1 h after the alarm time */
+			} else {
+				rearm_locked(); /* test over: back to the night */
 			}
-			rearm_locked(); /* done: on to the next alarm */
 		} else {
 			repeats_left--;
 			state = NB_STATE_WAIT_REPEAT;
@@ -441,10 +442,14 @@ void band_dismiss(void)
 			}
 			if (state == NB_STATE_IN_WINDOW) {
 				done_alarm_utc = next_alarm_utc; /* up early: this alarm is done */
+				smartwake_disarm(&sw);
 			}
-			close_night_locked();
+			/* Stop here; the night log carries on, and the band re-arms for the next alarm
+			 * 1 h after this alarm's time (end_of_epoch). */
+			state = NB_STATE_DONE;
+		} else {
+			rearm_locked();
 		}
-		rearm_locked();
 	}
 	k_mutex_unlock(&lock);
 	ble_status_changed();
@@ -490,6 +495,11 @@ static void end_of_epoch(uint16_t activity)
 	now = band_now_utc();
 	if (pmic_docked()) {
 		activity = ACTIVITY_NONE; /* on the dock: not worn */
+	}
+	if (state == NB_STATE_DONE && now && alarm_reset_due(done_alarm_utc, now)) {
+		close_night_locked(); /* saves the night to flash */
+		rearm_locked();
+		changed = true;
 	}
 	if (now && next_alarm_utc && !night_open && state == NB_STATE_WAIT_NIGHT) {
 		enum night_reason why;

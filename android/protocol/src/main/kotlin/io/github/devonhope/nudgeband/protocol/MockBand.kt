@@ -160,7 +160,7 @@ class MockBand(
             ControlCommand.Dismiss -> {
                 if (state == BandState.WAKING || state == BandState.WAITING_TO_REPEAT) {
                     events += LogPacket.Event(0, clock(), LogEventKind.DISMISSED)
-                    state = BandState.IDLE
+                    state = BandState.DONE
                     notifyStatus()
                 }
                 indicate(ControlResponse(cmd.opcode, ControlResult.OK))

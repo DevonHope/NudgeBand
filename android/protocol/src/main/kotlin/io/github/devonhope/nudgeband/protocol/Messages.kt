@@ -145,7 +145,9 @@ enum class BandState(val code: Int, val label: String) {
     IN_WINDOW(2, "In wake window"),
     WAKING(3, "Waking you"),
     WAITING_TO_REPEAT(4, "Waiting to buzz again"),
-    WAITING_FOR_NIGHT(5, "Waiting for the night to start");
+    WAITING_FOR_NIGHT(5, "Waiting for the night to start"),
+    /** Alarm stopped for today; the band re-arms 1 h after the alarm time (fw 0.10+). */
+    DONE(6, "Alarm done for today");
 
     companion object {
         fun fromCode(c: Int) = entries.firstOrNull { it.code == c } ?: IDLE

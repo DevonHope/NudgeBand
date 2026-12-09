@@ -7,6 +7,7 @@
 #ifndef NUDGEBAND_ALARM_H
 #define NUDGEBAND_ALARM_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "protocol.h"
@@ -24,6 +25,18 @@ uint32_t alarm_next_utc(const struct nb_alarm_cfg *cfg, uint32_t now_utc, int16_
  */
 uint32_t alarm_next_pending_utc(const struct nb_alarm_cfg *cfg, uint32_t now_utc,
 				int16_t tz_offset_min, uint32_t done_utc);
+
+/*
+ * After an alarm is done (dismissed, out of repeats, or dismissed early in its window), the band
+ * keeps logging and re-arms for the next alarm only this long after the alarm time (user rule
+ * 2026-12-09). Until then Status shows "alarm done" and a dismiss changes nothing.
+ */
+#define ALARM_RESET_AFTER_S 3600u
+
+static inline bool alarm_reset_due(uint32_t done_alarm_utc, uint32_t now_utc)
+{
+	return now_utc >= done_alarm_utc + ALARM_RESET_AFTER_S;
+}
 
 /* Day of week of a local-time day number (days since 1970-01-01), 0 = Monday. */
 static inline uint8_t alarm_weekday(uint32_t local_day)

@@ -118,8 +118,8 @@ is clear (the band has only its default, e.g. after an erase): then the app writ
 Dismiss: the `DISMISS` command from the app always works. While the alarm is in its window or
 ringing (Status state 2, 3 or 4, or by the saved alarm's schedule before the band has connected),
 the app shows a "Stop alarm" popup on every tab; it connects if needed and repeats `DISMISS` until
-Status leaves those states (up to 3 minutes). Dismissing in the window skips that morning's alarm
-(fw 0.10+). Dismissing on the band itself is TBD
+Status leaves those states (up to 3 minutes). Dismissing in the window skips that morning's alarm;
+the band then waits in state 6 and re-arms 1 h after the alarm time (fw 0.10+). Dismissing on the band itself is TBD
 (tap in the pauses between buzzes, or sustained movement): double-tap detection needs a 400 Hz+
 sample rate, the band samples at 12.5 Hz, and the motor's shaking looks like taps.
 
@@ -144,8 +144,9 @@ night goes into the sleep log and into smart wake's threshold (the median of the
 - The set time is the last one before the alarm: 22:30 for a 07:45 alarm is the evening before,
   00:30 is after midnight.
 - Epochs while the band is on the dock are logged as `0xFFFF` (no data) and left out of smart wake.
-- The night ends when the alarm finishes (dismissed, or out of repeats). Dismissing inside the
-  wake window before the band buzzes ends the night too, and skips that alarm.
+- The night ends **1 hour after the alarm time**: then the band saves it and arms the next alarm.
+  Dismissing (while buzzing, or early inside the wake window, which skips that alarm) only stops
+  the alarm: Status goes to state 6 "alarm done" and the log keeps running until that reset.
 
 Kept in flash like the alarm; Status bit 6 says the app set it. On connect the app syncs it with
 the same rule as the alarm (the band wins, unless the user changed it in the app since the last
@@ -156,7 +157,7 @@ sync or the band has only its default).
 | Offset | Type | Field | Notes |
 | --- | --- | --- | --- |
 | 0 | u8 | version | 1 |
-| 1 | u8 | state | 0 idle, 1 tracking, 2 in wake window, 3 waking (buzzing), 4 waiting to repeat, 5 waiting for the night to start (fw 0.10+) |
+| 1 | u8 | state | 0 idle, 1 tracking, 2 in wake window, 3 waking (buzzing), 4 waiting to repeat, 5 waiting for the night to start (fw 0.10+), 6 alarm done for today (fw 0.10+) |
 | 2 | u8 | battery percent | 0 to 100, estimated from the BQ25125 VBMON battery-voltage reading (no fuel gauge); 0xFF = not read yet (the app shows "not measured yet"). Read on battery every 2 min; a band that boots on the dock takes one rough reading there (a little high while charging); charge done = 100 |
 | 3 | u8 | flags | bit 0 docked, bit 1 charging, bit 2 time set, bit 3 alarm armed, bit 4 log has data, bit 5 alarm saved (set by the app and kept in flash, not the default; fw 0.7+), bit 6 night settings saved (fw 0.10+), bit 7 tonight's tracking has started (fw 0.10+) |
 | 4 | u32 | next alarm UTC | 0 if none; the end of the next wake window |

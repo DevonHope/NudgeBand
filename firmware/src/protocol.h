@@ -80,6 +80,7 @@ enum nb_state {
 	NB_STATE_WAKING = 3,
 	NB_STATE_WAIT_REPEAT = 4,
 	NB_STATE_WAIT_NIGHT = 5, /* alarm set, tonight's tracking not started yet (fw 0.10+) */
+	NB_STATE_DONE = 6,       /* alarm done for today; re-arms 1 h after the alarm time (fw 0.10+) */
 };
 
 #define NB_STATUS_VERSION      1
