@@ -99,7 +99,19 @@ void band_set_time(const struct nb_time *t)
 		rearm_locked();
 	}
 	k_mutex_unlock(&lock);
+	ble_set_time_sync_wanted(false); /* synced: stop asking the phone */
 	ble_status_changed();
+}
+
+/* True if the clock was never set, or last set NB_TIME_SYNC_EVERY_S ago or more. */
+static bool time_sync_wanted(void)
+{
+	bool want;
+
+	k_mutex_lock(&lock, K_FOREVER);
+	want = !time_set || (k_uptime_get() - uptime_at_set_ms) >= (int64_t)NB_TIME_SYNC_EVERY_S * 1000;
+	k_mutex_unlock(&lock);
+	return want;
 }
 
 void band_get_time(struct nb_time *t)
@@ -457,6 +469,7 @@ int main(void)
 		while (k_uptime_get() >= epoch_end_ms) {
 			end_of_epoch(activity_end_epoch(&acc));
 			epoch_end_ms += EPOCH_S * 1000;
+			ble_set_time_sync_wanted(time_sync_wanted());
 			/* Until there is a first reading, try again every epoch (30 s). */
 			if (++epochs % BATTERY_EVERY_EPOCHS == 0 ||
 			    pmic_battery_pct() == BATTERY_PCT_UNKNOWN) {

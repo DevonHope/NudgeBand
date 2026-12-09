@@ -13,6 +13,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
 
+#include <zephyr/kernel.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
@@ -310,9 +311,16 @@ void ble_status_changed(void)
 
 /* --- Advertising and connections --- */
 
+/* Starts with "time sync wanted": the clock is unset at boot. */
+static uint8_t adv_mfg[] = {NB_ADV_COMPANY & 0xFF, NB_ADV_COMPANY >> 8, NB_ADV_MAGIC,
+			   NB_ADV_FLAG_TIME_SYNC};
+static K_MUTEX_DEFINE(adv_lock);
+
+/* 3 + 18 + 6 = 27 of the 31 bytes. The name goes in the scan response. */
 static const struct bt_data ad[] = {
 	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
 	BT_DATA_BYTES(BT_DATA_UUID128_ALL, NB_UUID(NB_UUID_SERVICE)),
+	BT_DATA(BT_DATA_MANUFACTURER_DATA, adv_mfg, sizeof(adv_mfg)),
 };
 
 /* About 1 s between advertisements (TODO.md 4.1: tune for battery, faster after undocking). */
@@ -325,6 +333,20 @@ static void adv_start(void)
 	if (err && err != -EALREADY) {
 		LOG_ERR("advertising failed (%d)", err);
 	}
+}
+
+void ble_set_time_sync_wanted(bool want)
+{
+	uint8_t flags = want ? NB_ADV_FLAG_TIME_SYNC : 0;
+
+	k_mutex_lock(&adv_lock, K_FOREVER);
+	if (adv_mfg[3] != flags) {
+		adv_mfg[3] = flags;
+		LOG_INF("advertising: time sync %s", want ? "wanted" : "not needed");
+		/* -EAGAIN while connected (not advertising): adv_start() picks it up later. */
+		(void)bt_le_adv_update_data(ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
+	}
+	k_mutex_unlock(&adv_lock);
 }
 
 static void connected(struct bt_conn *conn, uint8_t err)
