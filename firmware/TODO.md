@@ -138,6 +138,9 @@ Do these on one board at a time, in order, powered from the dock.
 - [~] **4.3** NudgeBand service: Time, Alarm config, Status (notify), Control point (indicate)
   drafted in `ble.c`; byte layouts in `protocol.h` are size-checked against the spec.
   - [ ] Status notifications on battery changes of 5 % or more.
+- [~] **4.3b** Debug tools (fw 0.9): Motion characteristic 0x0008 streams raw x/y/z in 3-sample
+  batches only while the app's Test tab subscribes; TEST_ALARM 0x07 runs the full wake-up after a
+  delay. Needs a band test: stream rate, battery cost, test alarm ramp/repeat/dismiss.
 - [ ] **4.4** Sleep log transfer: `LOG_READ` streams DATA, EVENT and END packets sized to the ATT
   MTU (5 epochs per packet at MTU 23, 117 at MTU 247); `LOG_CLEAR`.
 - [~] **4.5** Battery and Device Information services (Zephyr's BAS and DIS); feed BAS from 2.1.

@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Notifications
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.devonhope.nudgeband.ui.AlarmScreen
 import io.github.devonhope.nudgeband.ui.BandScreen
+import io.github.devonhope.nudgeband.ui.DebugScreen
 import io.github.devonhope.nudgeband.ui.NudgeTheme
 import io.github.devonhope.nudgeband.ui.SleepScreen
 import io.github.devonhope.nudgeband.ui.hasBluetoothPermissions
@@ -58,6 +60,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     BAND("Band", Icons.Filled.Home),
     ALARM("Alarm", Icons.Filled.Notifications),
     SLEEP("Sleep", Icons.Filled.DateRange),
+    TEST("Test", Icons.Filled.Build),
 }
 
 @Composable
@@ -91,6 +94,7 @@ private fun NudgeApp(vm: BandViewModel) {
             Tab.BAND -> BandScreen(vm, modifier)
             Tab.ALARM -> AlarmScreen(vm, modifier)
             Tab.SLEEP -> SleepScreen(vm, modifier)
+            Tab.TEST -> DebugScreen(vm, modifier)
         }
     }
 }

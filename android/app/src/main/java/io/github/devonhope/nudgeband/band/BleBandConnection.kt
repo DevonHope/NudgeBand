@@ -28,6 +28,8 @@ import io.github.devonhope.nudgeband.protocol.ControlCommand
 import io.github.devonhope.nudgeband.protocol.ControlResponse
 import io.github.devonhope.nudgeband.protocol.ControlResult
 import io.github.devonhope.nudgeband.protocol.LogAssembler
+import io.github.devonhope.nudgeband.protocol.MotionPacket
+import io.github.devonhope.nudgeband.protocol.MotionSample
 import io.github.devonhope.nudgeband.protocol.NudgeUuids
 import io.github.devonhope.nudgeband.protocol.SleepLog
 import io.github.devonhope.nudgeband.protocol.TimeSync
@@ -35,7 +37,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -66,6 +70,14 @@ class BleBandConnection(private val context: Context) : BandConnection {
     override val alarm: StateFlow<AlarmConfig?> = _alarm
     private val _bandName = MutableStateFlow<String?>(null)
     override val bandName: StateFlow<String?> = _bandName
+    private val _motion = MutableSharedFlow<List<MotionSample>>(extraBufferCapacity = 64)
+    override val motion: SharedFlow<List<MotionSample>> = _motion
+    override val canStreamMotion: Boolean get() = hasCharacteristic(NudgeUuids.MOTION)
+
+    override suspend fun setMotionStream(on: Boolean) {
+        if (!hasCharacteristic(NudgeUuids.MOTION)) throw BandException("Update the band's firmware (0.9+) for live motion")
+        enableNotify(NudgeUuids.MOTION, indicate = false, on = on)
+    }
 
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val adapter get() = manager?.adapter
@@ -326,6 +338,9 @@ class BleBandConnection(private val context: Context) : BandConnection {
         write(NudgeUuids.TIME, TimeSync(now / 1000, offset).encode())
         _alarm.value = AlarmConfig.decode(read(NudgeUuids.ALARM))
         _status.value = BandStatus.decode(read(NudgeUuids.STATUS)) // now with the clock set
+        // A bonded band restores the motion subscription on reconnect: switch it off until the
+        // Test tab asks for it (it costs battery).
+        if (hasCharacteristic(NudgeUuids.MOTION)) runCatching { enableNotify(NudgeUuids.MOTION, indicate = false, on = false) }
         // Name characteristic: firmware 0.7+ only.
         _bandName.value = if (hasCharacteristic(NudgeUuids.NAME)) BandName.decode(read(NudgeUuids.NAME)) else null
     }
@@ -459,13 +474,16 @@ class BleBandConnection(private val context: Context) : BandConnection {
     }
 
     @Suppress("DEPRECATION")
-    private suspend fun enableNotify(uuid: UUID, indicate: Boolean) {
+    private suspend fun enableNotify(uuid: UUID, indicate: Boolean, on: Boolean = true) {
         val c = characteristic(uuid)
         val g = gatt ?: throw BandException("Not connected")
-        g.setCharacteristicNotification(c, true)
+        g.setCharacteristicNotification(c, on)
         val d = c.getDescriptor(NudgeUuids.CCCD) ?: throw BandException("Band firmware has no CCCD on $uuid")
-        val value = if (indicate) BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
-        else BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+        val value = when {
+            !on -> BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
+            indicate -> BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+            else -> BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+        }
         op {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 g.writeDescriptor(d, value) == BluetoothStatusCodes.SUCCESS
@@ -494,6 +512,7 @@ class BleBandConnection(private val context: Context) : BandConnection {
             when (uuid) {
                 NudgeUuids.STATUS -> _status.value = BandStatus.decode(value)
                 NudgeUuids.CONTROL -> pendingControl?.complete(ControlResponse.decode(value))
+                NudgeUuids.MOTION -> _motion.tryEmit(MotionPacket.decode(value))
                 NudgeUuids.LOG -> {
                     val asm = assembler ?: return
                     if (asm.add(value)) logDone?.complete(Unit)

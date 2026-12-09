@@ -9,10 +9,21 @@ import io.github.devonhope.nudgeband.protocol.ControlResponse
 import io.github.devonhope.nudgeband.protocol.ControlResult
 import io.github.devonhope.nudgeband.protocol.LogAssembler
 import io.github.devonhope.nudgeband.protocol.MockBand
+import io.github.devonhope.nudgeband.protocol.MotionSample
 import io.github.devonhope.nudgeband.protocol.NudgeUuids
 import io.github.devonhope.nudgeband.protocol.SleepLog
 import io.github.devonhope.nudgeband.protocol.TimeSync
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.sin
+import kotlin.random.Random
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,7 +55,36 @@ class SimulatedBandConnection : BandConnection {
     private var pendingControl: CompletableDeferred<ControlResponse>? = null
     private var assembler: LogAssembler? = null
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val _motion = MutableSharedFlow<List<MotionSample>>(extraBufferCapacity = 64)
+    override val motion: SharedFlow<List<MotionSample>> = _motion
+    override val canStreamMotion = true
+    private var motionJob: Job? = null
+
+    /** Fake wrist: gravity on z, slow sway, now and then a bigger move. */
+    override suspend fun setMotionStream(on: Boolean) {
+        motionJob?.cancel()
+        motionJob = null
+        if (!on) return
+        motionJob = scope.launch {
+            var t = 0.0
+            while (isActive) {
+                val burst = if (Random.nextInt(40) == 0) 600 else 0
+                _motion.tryEmit(List(3) {
+                    t += 0.08
+                    MotionSample(
+                        (60 * sin(t) + Random.nextInt(-burst - 15, burst + 16)).toInt(),
+                        (40 * sin(t * 0.7) + Random.nextInt(-15, 16)).toInt(),
+                        (1000 + Random.nextInt(-burst - 10, burst + 11)),
+                    )
+                })
+                delay(240)
+            }
+        }
+    }
+
     init {
+        band.onTestAlarm = { seconds -> scope.launch { delay(seconds * 1000L); band.wakeForTest() } }
         band.mtu = NudgeUuids.PREFERRED_MTU
         band.onNotify = { uuid, value -> onNotify(uuid, value) }
         band.onBuzz = { _, _ -> buzzing.value = true }
@@ -81,6 +121,8 @@ class SimulatedBandConnection : BandConnection {
     }
 
     override fun disconnect() {
+        motionJob?.cancel()
+        motionJob = null
         _link.value = LinkState.Disconnected
         _status.value = null
         _alarm.value = null

@@ -20,6 +20,10 @@
 #define NB_UUID_CONTROL  0x0005
 #define NB_UUID_LOG      0x0006
 #define NB_UUID_NAME     0x0007
+#define NB_UUID_MOTION   0x0008
+
+/* Motion stream (debug): u8 count, then count x (i16 x, i16 y, i16 z) in mg. */
+#define NB_MOTION_MAX_SAMPLES 3 /* fits the default ATT MTU of 23 */
 
 /* Band name (Name characteristic): UTF-8, 1-20 bytes, no control characters. */
 #define NB_NAME_MAX 20
@@ -94,6 +98,7 @@ struct NB_PACKED nb_status {
 #define NB_CP_LOG_CLEAR 0x04
 #define NB_CP_DISMISS   0x05
 #define NB_CP_IDENTIFY  0x06
+#define NB_CP_TEST_ALARM 0x07 /* u8 delay s: run the full alarm wake-up (ramp, buzz, repeats) */
 #define NB_CP_RESPONSE  0x80
 
 enum nb_cp_result {

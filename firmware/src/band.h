@@ -8,7 +8,7 @@
 #include "protocol.h"
 
 #define FW_MAJOR 0
-#define FW_MINOR 8
+#define FW_MINOR 9
 
 /* UTC now, or 0 if the phone has not set the time since power-up. */
 uint32_t band_now_utc(void);
@@ -25,5 +25,11 @@ enum nb_cp_result band_test_buzz(uint8_t intensity, uint8_t seconds);
 void band_stop_buzz(void);
 void band_dismiss(void);
 void band_identify(void);
+
+/* Debug: run the whole alarm wake-up (ramp, buzz, repeats until dismissed) after delay_s. */
+enum nb_cp_result band_test_alarm(uint8_t delay_s);
+
+/* Debug: the app wants live motion samples (Motion characteristic notifications on/off). */
+void band_motion_stream(bool on);
 
 #endif

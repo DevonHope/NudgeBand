@@ -15,6 +15,7 @@ import io.github.devonhope.nudgeband.protocol.AlarmSyncAction
 import io.github.devonhope.nudgeband.protocol.decideAlarmSync
 import io.github.devonhope.nudgeband.protocol.ControlCommand
 import io.github.devonhope.nudgeband.protocol.ControlResult
+import io.github.devonhope.nudgeband.protocol.MotionSample
 import io.github.devonhope.nudgeband.protocol.SleepLog
 import io.github.devonhope.nudgeband.update.AppUpdater
 import io.github.devonhope.nudgeband.update.ReleaseInfo
@@ -73,6 +74,7 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setUseSimulator(on: Boolean) {
         if (on == _useSimulator.value) return
+        stopMotion()
         _connection.value.close()
         _useSimulator.value = on
         prefs.edit().putBoolean(KEY_SIMULATOR, on).apply()
@@ -251,6 +253,51 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         if (result != ControlResult.OK) throw IllegalStateException("Band said: ${result.label}")
     }
 
+    // ---- Debug & Test tab ----
+
+    private val _motionSamples = MutableStateFlow<List<MotionSample>>(emptyList())
+    /** The last [MOTION_KEEP] accelerometer samples (about 20 s at 12.5 Hz). */
+    val motionSamples: StateFlow<List<MotionSample>> = _motionSamples
+    private val _motionOn = MutableStateFlow(false)
+    val motionOn: StateFlow<Boolean> = _motionOn
+    private var motionJob: Job? = null
+
+    /** Live accelerometer: on only while the Test tab shows it, because it costs band battery. */
+    fun startMotion() {
+        if (motionJob != null) return
+        val c = _connection.value
+        _motionSamples.value = emptyList()
+        motionJob = viewModelScope.launch {
+            launch {
+                c.motion.collect { batch ->
+                    _motionSamples.value = (_motionSamples.value + batch).takeLast(MOTION_KEEP)
+                }
+            }
+            try {
+                c.setMotionStream(true)
+                _motionOn.value = true
+            } catch (e: Exception) {
+                _message.value = e.message ?: "Couldn't start live motion"
+                stopMotion()
+            }
+        }
+    }
+
+    fun stopMotion() {
+        val job = motionJob ?: return
+        motionJob = null
+        _motionOn.value = false
+        job.cancel()
+        val c = _connection.value
+        if (c.link.value is LinkState.Connected) viewModelScope.launch { runCatching { c.setMotionStream(false) } }
+    }
+
+    /** Runs the real alarm (ramp, buzz, repeats) after [delaySeconds]. Dismiss stops it. */
+    fun testAlarm(delaySeconds: Int) = command(
+        ControlCommand.TestAlarm(delaySeconds),
+        if (delaySeconds == 0) "Test alarm starting" else "Test alarm in $delaySeconds s",
+    )
+
     fun syncLog() = run(null) {
         val log = _connection.value.downloadLog(0)
         val merged = withContext(Dispatchers.IO) { store.merge(log) }
@@ -292,6 +339,7 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         private const val TAG = "NudgeBand"
+        private const val MOTION_KEEP = 250
         private const val KEY_SIMULATOR = "use_simulator"
         private const val KEY_NAME = "band_name"
         private const val KEY_ADDRESS = "band_address"

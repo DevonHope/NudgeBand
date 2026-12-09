@@ -70,6 +70,11 @@ int accel_start(void)
 	return err;
 }
 
+int accel_set_batch(uint8_t samples)
+{
+	return wr(REG_FIFO_CTRL, FIFO_MODE_CONT | (samples & 0x1F));
+}
+
 int accel_stop(void)
 {
 	return wr(REG_CTRL1, CTRL1_ODR_OFF);
