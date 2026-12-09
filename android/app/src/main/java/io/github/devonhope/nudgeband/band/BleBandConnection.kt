@@ -138,7 +138,10 @@ class BleBandConnection(private val context: Context) : BandConnection {
                         delay(1_500)
                     }
                     // 133 and friends are usually a busy radio or a stale link: try again.
-                    attempt < MAX_ATTEMPTS && (status in RETRY_STATUSES || e is TimeoutCancellationException) ->
+                    attempt < MAX_ATTEMPTS && (
+                        status in RETRY_STATUSES || e is TimeoutCancellationException ||
+                            ((e as? GattStatusException)?.linkLost == true && status in LINK_RETRY_STATUSES)
+                        ) ->
                         delay(800L * attempt)
                     else -> fail(
                         when {
@@ -284,6 +287,22 @@ class BleBandConnection(private val context: Context) : BandConnection {
         if (!hasCharacteristic(NudgeUuids.NAME)) throw BandException("Update the band's firmware (0.7+) to rename it")
         write(NudgeUuids.NAME, BandName.encode(name))
         _bandName.value = name.trim()
+        aliasUpdated = setAlias(name.trim())
+    }
+
+    /** True if Android's Bluetooth settings also show the new name (see [setAlias]). */
+    var aliasUpdated = false
+        private set
+
+    /**
+     * Android keeps its own name for a paired device and doesn't refresh it from the band. On
+     * Android 12+ the app may set that name (alias); some phones only allow it for companion apps,
+     * so this is best effort and the settings name otherwise updates on the next pairing.
+     */
+    private fun setAlias(name: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        val device = gatt?.device ?: return false
+        return runCatching { device.setAlias(name) == BluetoothStatusCodes.SUCCESS }.getOrDefault(false)
     }
 
     override suspend fun command(cmd: ControlCommand): ControlResult {
@@ -410,7 +429,7 @@ class BleBandConnection(private val context: Context) : BandConnection {
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                 connectWait?.complete(Unit)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
-                val e = GattStatusException(status, "Connection lost (status $status)")
+                val e = GattStatusException(status, "Connection lost (status $status)", linkLost = true)
                 connectWait?.completeExceptionally(e)
                 servicesWait?.completeExceptionally(e)
                 pendingOp?.completeExceptionally(e)
@@ -470,6 +489,9 @@ class BleBandConnection(private val context: Context) : BandConnection {
         val RETRY_STATUSES = setOf(133, 0x08, 0x3E, 0x22)
         /** 0x05 auth failure / insufficient authentication, 0x06 key missing, 0x0F insufficient encryption,
          *  0x3D MIC failure, 137 GATT_AUTH_FAIL. */
+        /** The link dropped while connecting: 0x13 band ended it (seen on the first connect after an
+         *  app reinstall, 2026-12-09), 0x16 this phone ended it, 0x00 no reason given. */
+        val LINK_RETRY_STATUSES = setOf(0x13, 0x16, 0x00)
         val AUTH_STATUSES = setOf(0x05, 0x06, 0x0F, 0x3D, 137)
     }
 }
