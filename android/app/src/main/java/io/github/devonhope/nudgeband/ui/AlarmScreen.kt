@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -20,9 +21,11 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
@@ -62,126 +65,148 @@ fun AlarmScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
     var pickTime by remember { mutableStateOf(false) }
     val changed = reference == null || draft != reference
 
-    Column(
-        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text("Alarm", style = MaterialTheme.typography.headlineMedium)
-        if (!connected) {
-            Text(
-                "Not connected: a saved change goes to the band next time it connects.",
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        formatTime(draft.hour, draft.minute),
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.displayMedium,
-                    )
-                    Switch(checked = draft.enabled, onCheckedChange = { draft = draft.copy(enabled = it) })
-                }
-                OutlinedButton(onClick = { pickTime = true }) { Text("Change time") }
+    Column(modifier.fillMaxSize()) {
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text("Alarm", style = MaterialTheme.typography.headlineMedium)
+            if (!connected) {
                 Text(
-                    if (draft.smartWake && draft.windowMinutes > 0) {
-                        "Wakes you in light sleep between ${windowStartLabel(draft)} and ${formatTime(draft.hour, draft.minute)}."
-                    } else {
-                        "Wakes you at ${formatTime(draft.hour, draft.minute)}."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
+                    "Not connected: a saved change goes to the band next time it connects.",
+                    color = MaterialTheme.colorScheme.error,
                 )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    dayNames.forEachIndexed { i, name ->
-                        val bit = 1 shl i
-                        FilterChip(
-                            selected = draft.days and bit != 0,
-                            onClick = { draft = draft.copy(days = draft.days xor bit) },
-                            label = { Text(name) },
+            }
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            formatTime(draft.hour, draft.minute),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.displayMedium,
+                        )
+                        Switch(checked = draft.enabled, onCheckedChange = { draft = draft.copy(enabled = it) })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { pickTime = true }) { Text("Change time") }
+                        OutlinedButton(onClick = { draft = draft.plusMinutes(-1) }) { Text("-1 min") }
+                        OutlinedButton(onClick = { draft = draft.plusMinutes(1) }) { Text("+1 min") }
+                    }
+                    Text(
+                        if (draft.smartWake && draft.windowMinutes > 0) {
+                            "Wakes you in light sleep between ${windowStartLabel(draft)} and ${formatTime(draft.hour, draft.minute)}."
+                        } else {
+                            "Wakes you at ${formatTime(draft.hour, draft.minute)}."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        dayNames.forEachIndexed { i, name ->
+                            val bit = 1 shl i
+                            FilterChip(
+                                selected = draft.days and bit != 0,
+                                onClick = { draft = draft.copy(days = draft.days xor bit) },
+                                label = { Text(name) },
+                            )
+                        }
+                    }
+                    Text(
+                        if (draft.days == 0) "No days picked: rings once, at the next ${formatTime(draft.hour, draft.minute)}."
+                        else "Repeats on the picked days.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Smart wake", style = MaterialTheme.typography.titleMedium)
+                            Text("Wait for light sleep inside the window", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(checked = draft.smartWake, onCheckedChange = { draft = draft.copy(smartWake = it) })
+                    }
+                    if (draft.smartWake) {
+                        Text("Window: ${draft.windowMinutes} min before the alarm")
+                        Slider(
+                            value = draft.windowMinutes.toFloat(),
+                            onValueChange = { draft = draft.copy(windowMinutes = (it / 5).roundToInt() * 5) },
+                            valueRange = 5f..60f,
+                            steps = 10,
                         )
                     }
                 }
-                Text(
-                    if (draft.days == 0) "No days picked: rings once, at the next ${formatTime(draft.hour, draft.minute)}."
-                    else "Repeats on the picked days.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
             }
-        }
 
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Smart wake", style = MaterialTheme.typography.titleMedium)
-                        Text("Wait for light sleep inside the window", style = MaterialTheme.typography.bodySmall)
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Vibration", style = MaterialTheme.typography.titleMedium)
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        VibrationPattern.entries.forEachIndexed { i, p ->
+                            SegmentedButton(
+                                selected = draft.pattern == p,
+                                onClick = { draft = draft.copy(pattern = p) },
+                                shape = SegmentedButtonDefaults.itemShape(i, VibrationPattern.entries.size),
+                            ) { Text(p.label, maxLines = 1) }
+                        }
                     }
-                    Switch(checked = draft.smartWake, onCheckedChange = { draft = draft.copy(smartWake = it) })
-                }
-                if (draft.smartWake) {
-                    Text("Window: ${draft.windowMinutes} min before the alarm")
+                    Text("Strength: ${(draft.intensity * 100 / 255)} %")
                     Slider(
-                        value = draft.windowMinutes.toFloat(),
-                        onValueChange = { draft = draft.copy(windowMinutes = (it / 5).roundToInt() * 5) },
-                        valueRange = 5f..60f,
-                        steps = 10,
+                        value = draft.intensity.toFloat(),
+                        onValueChange = { draft = draft.copy(intensity = it.roundToInt()) },
+                        valueRange = 40f..255f,
                     )
-                }
-            }
-        }
-
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Vibration", style = MaterialTheme.typography.titleMedium)
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    VibrationPattern.entries.forEachIndexed { i, p ->
-                        SegmentedButton(
-                            selected = draft.pattern == p,
-                            onClick = { draft = draft.copy(pattern = p) },
-                            shape = SegmentedButtonDefaults.itemShape(i, VibrationPattern.entries.size),
-                        ) { Text(p.label, maxLines = 1) }
+                    Text("Soft start: ${draft.rampSeconds} s")
+                    Slider(
+                        value = draft.rampSeconds.toFloat(),
+                        onValueChange = { draft = draft.copy(rampSeconds = it.roundToInt()) },
+                        valueRange = 0f..60f,
+                    )
+                    Text(
+                        if (draft.repeatMinutes == 0) "Buzz once for ${draft.buzzSeconds} s"
+                        else "Buzz ${draft.buzzSeconds} s, then again every ${draft.repeatMinutes} min (up to ${draft.maxRepeats} times)",
+                    )
+                    Slider(
+                        value = draft.buzzSeconds.toFloat(),
+                        onValueChange = { draft = draft.copy(buzzSeconds = it.roundToInt()) },
+                        valueRange = 5f..120f,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { vm.testBuzz(draft.intensity) }, enabled = connected) { Text("Try it") }
                     }
                 }
-                Text("Strength: ${(draft.intensity * 100 / 255)} %")
-                Slider(
-                    value = draft.intensity.toFloat(),
-                    onValueChange = { draft = draft.copy(intensity = it.roundToInt()) },
-                    valueRange = 40f..255f,
-                )
-                Text("Soft start: ${draft.rampSeconds} s")
-                Slider(
-                    value = draft.rampSeconds.toFloat(),
-                    onValueChange = { draft = draft.copy(rampSeconds = it.roundToInt()) },
-                    valueRange = 0f..60f,
-                )
+            }
+        }
+        // Pinned under the list, so unsaved changes are never hidden off screen (band test 2026-12-09).
+        Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    if (draft.repeatMinutes == 0) "Buzz once for ${draft.buzzSeconds} s"
-                    else "Buzz ${draft.buzzSeconds} s, then again every ${draft.repeatMinutes} min (up to ${draft.maxRepeats} times)",
+                    if (changed) "Unsaved changes" else if (connected) "Saved on the band" else "Saved",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
                 )
-                Slider(
-                    value = draft.buzzSeconds.toFloat(),
-                    onValueChange = { draft = draft.copy(buzzSeconds = it.roundToInt()) },
-                    valueRange = 5f..120f,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { vm.testBuzz(draft.intensity) }, enabled = connected) { Text("Try it") }
+                if (changed) TextButton(onClick = { reference?.let { draft = it } }, enabled = !busy && reference != null) { Text("Undo") }
+                Button(onClick = { vm.saveAlarm(draft) }, enabled = !busy && changed) {
+                    Text(if (connected) "Save to band" else "Save")
                 }
             }
         }
-
-        Button(
-            onClick = { vm.saveAlarm(draft) },
-            enabled = !busy && changed,
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (!changed) "Saved" else if (connected) "Save to band" else "Save") }
     }
 
     if (pickTime) TimeDialog(draft, onDismiss = { pickTime = false }) { h, m ->
         draft = draft.copy(hour = h, minute = m)
         pickTime = false
     }
+}
+
+private fun AlarmConfig.plusMinutes(d: Int): AlarmConfig {
+    val total = ((hour * 60 + minute + d) % (24 * 60) + 24 * 60) % (24 * 60)
+    return copy(hour = total / 60, minute = total % 60)
 }
 
 private fun windowStartLabel(a: AlarmConfig): String {
@@ -194,10 +219,17 @@ private fun windowStartLabel(a: AlarmConfig): String {
 private fun TimeDialog(a: AlarmConfig, onDismiss: () -> Unit, onPick: (Int, Int) -> Unit) {
     val is24h = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
     val state = rememberTimePickerState(a.hour, a.minute, is24h)
+    // The dial snaps minutes to steps of 5 when dragged; typing gives any minute.
+    var typing by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = { onPick(state.hour, state.minute) }) { Text("OK") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-        text = { TimePicker(state) },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { typing = !typing }) { Text(if (typing) "Use dial" else "Type time") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+        text = { if (typing) TimeInput(state) else TimePicker(state) },
     )
 }
