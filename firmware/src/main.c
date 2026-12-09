@@ -264,10 +264,20 @@ enum nb_cp_result band_test_alarm(uint8_t delay_s)
 
 static atomic_t power_changed;
 
+static void power_settle_fn(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	atomic_set(&power_changed, 1);
+	k_sem_give(&fifo_ready);
+}
+static K_WORK_DELAYABLE_DEFINE(power_settle_work, power_settle_fn);
+
 void band_power_changed(void)
 {
 	atomic_set(&power_changed, 1);
 	k_sem_give(&fifo_ready);
+	/* Read again once the charger has settled (STAT and the battery reading lag the edge). */
+	k_work_reschedule(&power_settle_work, K_SECONDS(1));
 }
 
 void band_motion_stream(bool on)
