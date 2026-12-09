@@ -39,6 +39,9 @@ class MockBand(
 
     private var time: TimeSync? = null
     private var alarm = AlarmConfig()
+    /** Like the firmware's flash copy: set once the app has written an alarm. */
+    var alarmSaved = false
+        private set
     private var state = BandState.IDLE
     private var lastWakeReason = WakeReason.NONE
     private var lastWakeUtc = 0L
@@ -55,6 +58,7 @@ class MockBand(
         timeSet = time != null,
         alarmArmed = alarm.enabled && time != null,
         logHasData = epochs.isNotEmpty(),
+        alarmSaved = alarmSaved,
         nextAlarmUtc = if (time == null) 0 else AlarmSchedule.nextAlarmUtc(alarm, clock(), offsetMinutes) ?: 0,
         firmwareMajor = firmwareMajor,
         firmwareMinor = firmwareMinor,
@@ -88,6 +92,7 @@ class MockBand(
                 if (cfg == null || cfg.validate().isNotEmpty()) Att.VALUE_NOT_ALLOWED
                 else {
                     alarm = cfg
+                    alarmSaved = true
                     notifyStatus(); Att.OK
                 }
             }

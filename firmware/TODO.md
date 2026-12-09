@@ -119,8 +119,10 @@ Do these on one board at a time, in order, powered from the dock.
 - [x] **3.4a** Smart-wake decision (`smartwake.c`, host-tested). See "Smart-wake algorithm" below.
 - [ ] **3.4** Sleep log storage: keep the last 7 nights of epochs (about 2 KB per night) in RRAM
   (ZMS or a small ring buffer partition), with wake and dock events, for the app to download.
-- [ ] **3.5** Keep settings (alarm, UTC offset, motor calibration) in flash so a reset doesn't lose
-  them.
+- [~] **3.5** Keep settings (alarm, UTC offset, motor calibration) in flash so a reset doesn't lose
+  them. fw 0.7: the alarm is kept (settings key `nb/alarm`) and Status flag bit 5 says it was set
+  by the app; the app syncs on connect (band wins unless the user just changed it in the app, or
+  the band has only the default). UTC offset and motor calibration still to do.
 - [ ] **3.6** Power states: sleep between FIFO batches; on the dock, stop tracking and only charge;
   System OFF with wake on the dock (/PG) for long storage.
 - [ ] **3.7** Watchdog (WDT) so a hang can't leave the band dead or the motor running.

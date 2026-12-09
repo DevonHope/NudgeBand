@@ -58,6 +58,7 @@ enum nb_state {
 #define NB_FLAG_TIME_SET       0x04
 #define NB_FLAG_ALARM_ARMED    0x08
 #define NB_FLAG_LOG_HAS_DATA   0x10
+#define NB_FLAG_ALARM_SAVED    0x20 /* the alarm was set by the app (kept in flash), not the default */
 
 enum nb_wake_reason {
 	NB_WAKE_NONE = 0,

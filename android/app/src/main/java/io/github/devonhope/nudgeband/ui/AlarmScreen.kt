@@ -50,14 +50,17 @@ fun AlarmScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
     val connection by vm.connection.collectAsStateWithLifecycle()
     val link by connection.link.collectAsStateWithLifecycle()
     val bandAlarm by connection.alarm.collectAsStateWithLifecycle()
+    val savedAlarm by vm.savedAlarm.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val connected = link is LinkState.Connected
 
-    // Edit a local copy; it only reaches the band when you tap Save.
-    var draft by remember { mutableStateOf(bandAlarm ?: AlarmConfig(enabled = true)) }
-    LaunchedEffect(bandAlarm) { bandAlarm?.let { draft = it } }
+    // Edit a local copy; it is saved (in the app, and on the band when connected) when you tap Save.
+    // Connected, the band's alarm is the reference (the app syncs with it on connect).
+    val reference = if (connected) bandAlarm ?: savedAlarm else savedAlarm
+    var draft by remember { mutableStateOf(reference ?: AlarmConfig(enabled = true)) }
+    LaunchedEffect(reference) { reference?.let { draft = it } }
     var pickTime by remember { mutableStateOf(false) }
-    val changed = bandAlarm != null && draft != bandAlarm
+    val changed = reference == null || draft != reference
 
     Column(
         modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -65,7 +68,10 @@ fun AlarmScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
     ) {
         Text("Alarm", style = MaterialTheme.typography.headlineMedium)
         if (!connected) {
-            Text("Connect to your band on the Band tab to change its alarm.", color = MaterialTheme.colorScheme.error)
+            Text(
+                "Not connected: a saved change goes to the band next time it connects.",
+                color = MaterialTheme.colorScheme.error,
+            )
         }
 
         Card(Modifier.fillMaxWidth()) {
@@ -167,9 +173,9 @@ fun AlarmScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
 
         Button(
             onClick = { vm.saveAlarm(draft) },
-            enabled = connected && !busy && (changed || bandAlarm == null),
+            enabled = !busy && changed,
             modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (changed) "Save to band" else "Saved") }
+        ) { Text(if (!changed) "Saved" else if (connected) "Save to band" else "Save") }
     }
 
     if (pickTime) TimeDialog(draft, onDismiss = { pickTime = false }) { h, m ->

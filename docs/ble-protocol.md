@@ -81,6 +81,11 @@ The app writes this on every connection. The band sets `time_set` in Status once
 
 The band rejects a write with out-of-range values (ATT error `0x13`, value not allowed).
 
+The band keeps the alarm in flash (fw 0.7+), and the app keeps its own copy. On every connect the
+app syncs them: **the band's alarm wins**, except when the user saved a new alarm in the app that
+hasn't reached the band yet (saved while disconnected, or the write failed), or when Status bit 5
+is clear (the band has only its default, e.g. after an erase): then the app writes its copy.
+
 Dismiss: the `DISMISS` command from the app always works. Dismissing on the band itself is TBD
 (tap in the pauses between buzzes, or sustained movement): double-tap detection needs a 400 Hz+
 sample rate, the band samples at 12.5 Hz, and the motor's shaking looks like taps.
@@ -92,7 +97,7 @@ sample rate, the band samples at 12.5 Hz, and the motor's shaking looks like tap
 | 0 | u8 | version | 1 |
 | 1 | u8 | state | 0 idle, 1 tracking, 2 in wake window, 3 waking (buzzing), 4 waiting to repeat |
 | 2 | u8 | battery percent | 0 to 100, estimated from the BQ25125 VBMON battery-voltage reading (no fuel gauge); 0xFF = not read yet (the app shows "not measured yet"). Read on battery every 2 min; a band that boots on the dock takes one rough reading there (a little high while charging); charge done = 100 |
-| 3 | u8 | flags | bit 0 docked, bit 1 charging, bit 2 time set, bit 3 alarm armed, bit 4 log has data |
+| 3 | u8 | flags | bit 0 docked, bit 1 charging, bit 2 time set, bit 3 alarm armed, bit 4 log has data, bit 5 alarm saved (set by the app and kept in flash, not the default; fw 0.7+) |
 | 4 | u32 | next alarm UTC | 0 if none; the end of the next wake window |
 | 8 | u8 | firmware major | |
 | 9 | u8 | firmware minor | |

@@ -123,6 +123,8 @@ data class BandStatus(
     val timeSet: Boolean = false,
     val alarmArmed: Boolean = false,
     val logHasData: Boolean = false,
+    /** The band's alarm was set by the app (kept in flash), not its default. Firmware 0.7+. */
+    val alarmSaved: Boolean = false,
     val nextAlarmUtc: Long = 0,
     val firmwareMajor: Int = 0,
     val firmwareMinor: Int = 0,
@@ -140,7 +142,8 @@ data class BandStatus(
 
     fun encode(): ByteArray {
         val flags = (if (docked) 1 else 0) or (if (charging) 2 else 0) or
-            (if (timeSet) 4 else 0) or (if (alarmArmed) 8 else 0) or (if (logHasData) 16 else 0)
+            (if (timeSet) 4 else 0) or (if (alarmArmed) 8 else 0) or (if (logHasData) 16 else 0) or
+            (if (alarmSaved) 32 else 0)
         return ByteWriter(SIZE)
             .u8(VERSION).u8(state.code).u8(batteryPercent).u8(flags)
             .u32(nextAlarmUtc).u8(firmwareMajor).u8(firmwareMinor)
@@ -168,7 +171,7 @@ data class BandStatus(
                 state = state, batteryPercent = battery,
                 docked = flags and 1 != 0, charging = flags and 2 != 0,
                 timeSet = flags and 4 != 0, alarmArmed = flags and 8 != 0,
-                logHasData = flags and 16 != 0,
+                logHasData = flags and 16 != 0, alarmSaved = flags and 32 != 0,
                 nextAlarmUtc = next, firmwareMajor = major, firmwareMinor = minor,
                 lastWakeReason = reason, lastWakeUtc = r.u32(), storedEpochs = r.u16(),
             )
