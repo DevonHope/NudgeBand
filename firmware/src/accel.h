@@ -15,6 +15,9 @@ int accel_init(void);
 int accel_start(void);
 int accel_stop(void);
 
+/* Samples per FIFO interrupt: ACCEL_FIFO_WTM normally, a few while the app streams motion. */
+int accel_set_batch(uint8_t samples);
+
 /* Read every sample in the FIFO (up to max), in mg. Returns the count or a negative error. */
 int accel_read_fifo(struct accel_sample *out, int max);
 

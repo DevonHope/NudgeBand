@@ -15,10 +15,16 @@ import io.github.devonhope.nudgeband.protocol.AlarmSyncAction
 import io.github.devonhope.nudgeband.protocol.decideAlarmSync
 import io.github.devonhope.nudgeband.protocol.ControlCommand
 import io.github.devonhope.nudgeband.protocol.ControlResult
+import io.github.devonhope.nudgeband.protocol.MotionSample
 import io.github.devonhope.nudgeband.protocol.SleepLog
 import io.github.devonhope.nudgeband.update.AppUpdater
 import io.github.devonhope.nudgeband.update.ReleaseInfo
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -68,10 +74,12 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setUseSimulator(on: Boolean) {
         if (on == _useSimulator.value) return
+        stopMotion()
         _connection.value.close()
         _useSimulator.value = on
         prefs.edit().putBoolean(KEY_SIMULATOR, on).apply()
         _connection.value = if (on) simulated else ble
+        if (!on) startAutoReconnect()
     }
 
     val simulator: SimulatedBandConnection? get() = _connection.value as? SimulatedBandConnection
@@ -79,12 +87,84 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     fun startScan() = _connection.value.startScan()
     fun stopScan() = _connection.value.stopScan()
 
-    fun connect(band: FoundBand) = run(null) {
+    fun connect(band: FoundBand) {
+        userDisconnected = false
+        stopAutoReconnect()
+        run(null) { connectAndSync(band) }
+    }
+
+    private suspend fun connectAndSync(band: FoundBand) {
         _connection.value.connect(band)
         if (!_connection.value.isSimulated) {
             prefs.edit().putString(KEY_NAME, band.name).putString(KEY_ADDRESS, band.address).apply()
         }
         _message.value = "Connected to ${band.name}" + syncAlarm()
+    }
+
+    // ---- Auto-reconnect to the saved band ----
+
+    /** Set by Disconnect; cleared by a connect the user starts. No auto-reconnect while set. */
+    private var userDisconnected = false
+    private var foreground = false
+    private var autoJob: Job? = null
+
+    private val _autoReconnecting = MutableStateFlow(false)
+    /** True while the app is quietly trying to reach the saved band. */
+    val autoReconnecting: StateFlow<Boolean> = _autoReconnecting
+
+    /** App opened or came back to the screen: reconnect to the saved band if we can. */
+    fun onAppForeground(hasPermissions: Boolean) {
+        foreground = true
+        if (!hasPermissions) return
+        if (linkWatch == null) {
+            // The band dropped while the app is open: start trying again in the background.
+            linkWatch = viewModelScope.launch {
+                _connection.collectLatest { c ->
+                    c.link.collect { link -> if (link is LinkState.Failed && foreground) startAutoReconnect() }
+                }
+            }
+        }
+        startAutoReconnect()
+    }
+    private var linkWatch: Job? = null
+
+    fun onAppBackground() {
+        foreground = false
+        stopAutoReconnect()
+    }
+
+    private fun startAutoReconnect() {
+        val c = _connection.value
+        val address = savedBandAddress
+        if (c.isSimulated || address == null || userDisconnected || !foreground) return
+        if (autoJob?.isActive == true) return
+        if (c.link.value is LinkState.Connected || c.link.value is LinkState.Connecting || c.link.value == LinkState.Scanning) return
+        autoJob = viewModelScope.launch {
+            _autoReconnecting.value = true
+            try {
+                var wait = 3_000L
+                while (isActive && foreground && !userDisconnected) {
+                    val link = _connection.value.link.value
+                    if (link is LinkState.Connected) break
+                    if (link !is LinkState.Connecting && link != LinkState.Scanning) {
+                        Log.i(TAG, "auto-reconnect to saved band")
+                        val ok = runCatching { connectAndSync(FoundBand(savedBandName ?: "NudgeBand", address, 0)) }
+                            .onFailure { Log.w(TAG, "auto-reconnect failed: ${it.message}") }
+                            .isSuccess
+                        if (ok) break
+                    }
+                    delay(wait)
+                    wait = (wait * 2).coerceAtMost(30_000L) // 3, 6, 12, 24, 30 s...
+                }
+            } finally {
+                _autoReconnecting.value = false
+            }
+        }
+    }
+
+    private fun stopAutoReconnect() {
+        autoJob?.cancel()
+        autoJob = null
     }
 
     /** The app's copy of the alarm (kept across restarts); null until one was saved or synced. */
@@ -135,7 +215,11 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         connect(FoundBand(savedBandName ?: "NudgeBand", address, 0))
     }
 
-    fun disconnect() = _connection.value.disconnect()
+    fun disconnect() {
+        userDisconnected = true
+        stopAutoReconnect()
+        _connection.value.disconnect()
+    }
 
     /** Renames the connected band; the band keeps the name and advertises it. */
     fun renameBand(name: String) = run(null) {
@@ -168,6 +252,51 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         val result = _connection.value.command(cmd)
         if (result != ControlResult.OK) throw IllegalStateException("Band said: ${result.label}")
     }
+
+    // ---- Debug & Test tab ----
+
+    private val _motionSamples = MutableStateFlow<List<MotionSample>>(emptyList())
+    /** The last [MOTION_KEEP] accelerometer samples (about 20 s at 12.5 Hz). */
+    val motionSamples: StateFlow<List<MotionSample>> = _motionSamples
+    private val _motionOn = MutableStateFlow(false)
+    val motionOn: StateFlow<Boolean> = _motionOn
+    private var motionJob: Job? = null
+
+    /** Live accelerometer: on only while the Test tab shows it, because it costs band battery. */
+    fun startMotion() {
+        if (motionJob != null) return
+        val c = _connection.value
+        _motionSamples.value = emptyList()
+        motionJob = viewModelScope.launch {
+            launch {
+                c.motion.collect { batch ->
+                    _motionSamples.value = (_motionSamples.value + batch).takeLast(MOTION_KEEP)
+                }
+            }
+            try {
+                c.setMotionStream(true)
+                _motionOn.value = true
+            } catch (e: Exception) {
+                _message.value = e.message ?: "Couldn't start live motion"
+                stopMotion()
+            }
+        }
+    }
+
+    fun stopMotion() {
+        val job = motionJob ?: return
+        motionJob = null
+        _motionOn.value = false
+        job.cancel()
+        val c = _connection.value
+        if (c.link.value is LinkState.Connected) viewModelScope.launch { runCatching { c.setMotionStream(false) } }
+    }
+
+    /** Runs the real alarm (ramp, buzz, repeats) after [delaySeconds]. Dismiss stops it. */
+    fun testAlarm(delaySeconds: Int) = command(
+        ControlCommand.TestAlarm(delaySeconds),
+        if (delaySeconds == 0) "Test alarm starting" else "Test alarm in $delaySeconds s",
+    )
 
     fun syncLog() = run(null) {
         val log = _connection.value.downloadLog(0)
@@ -209,6 +338,8 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        private const val TAG = "NudgeBand"
+        private const val MOTION_KEEP = 250
         private const val KEY_SIMULATOR = "use_simulator"
         private const val KEY_NAME = "band_name"
         private const val KEY_ADDRESS = "band_address"

@@ -106,7 +106,7 @@ enum class WakeReason(val code: Int, val label: String) {
     NONE(0, "None"),
     LIGHT_SLEEP(1, "Light sleep"),
     WINDOW_ENDED(2, "Window ended"),
-    TEST_BUZZ(3, "Test buzz"),
+    TEST_BUZZ(3, "Test"),
     EXACT_ALARM(4, "Exact alarm");
 
     companion object {
@@ -187,10 +187,13 @@ sealed class ControlCommand(val opcode: Int) {
     data object LogClear : ControlCommand(OP_LOG_CLEAR)
     data object Dismiss : ControlCommand(OP_DISMISS)
     data object Identify : ControlCommand(OP_IDENTIFY)
+    /** Debug (fw 0.9+): run the full alarm wake-up (ramp, buzz, repeats) after [delaySeconds]. */
+    data class TestAlarm(val delaySeconds: Int) : ControlCommand(OP_TEST_ALARM)
 
     fun encode(): ByteArray = when (this) {
         is TestBuzz -> ByteWriter(3).u8(opcode).u8(intensity).u8(seconds).bytes
         is LogRead -> ByteWriter(5).u8(opcode).u32(fromUtc).bytes
+        is TestAlarm -> ByteWriter(2).u8(opcode).u8(delaySeconds).bytes
         else -> byteArrayOf(opcode.toByte())
     }
 
@@ -201,6 +204,7 @@ sealed class ControlCommand(val opcode: Int) {
         const val OP_LOG_CLEAR = 0x04
         const val OP_DISMISS = 0x05
         const val OP_IDENTIFY = 0x06
+        const val OP_TEST_ALARM = 0x07
 
         fun decode(b: ByteArray): ControlCommand {
             requireSize(b, 1, "Control command")
@@ -212,6 +216,7 @@ sealed class ControlCommand(val opcode: Int) {
                 OP_LOG_CLEAR -> LogClear
                 OP_DISMISS -> Dismiss
                 OP_IDENTIFY -> Identify
+                OP_TEST_ALARM -> TestAlarm(r.u8())
                 else -> throw ProtocolException("unknown opcode $op")
             }
         }
@@ -242,5 +247,31 @@ data class ControlResponse(val requestOpcode: Int, val result: ControlResult) {
             if (marker != 0x80) throw ProtocolException("not a control response (0x${marker.toString(16)})")
             return ControlResponse(r.u8(), ControlResult.fromCode(r.u8()))
         }
+    }
+}
+
+/** One accelerometer sample in mg. */
+data class MotionSample(val x: Int, val y: Int, val z: Int) {
+    /** Length of the vector in mg (about 1000 at rest: gravity). */
+    val magnitude: Double get() = kotlin.math.sqrt((x * x + y * y + z * z).toDouble())
+}
+
+/** Motion characteristic (0x0008, fw 0.9+): u8 count, then count x (i16 x, y, z) in mg. */
+object MotionPacket {
+    const val MAX_SAMPLES = 3
+
+    fun encode(samples: List<MotionSample>): ByteArray {
+        require(samples.size in 1..MAX_SAMPLES)
+        val w = ByteWriter(1 + samples.size * 6).u8(samples.size)
+        samples.forEach { w.i16(it.x).i16(it.y).i16(it.z) }
+        return w.bytes
+    }
+
+    fun decode(b: ByteArray): List<MotionSample> {
+        requireSize(b, 1, "Motion")
+        val r = ByteReader(b)
+        val n = r.u8()
+        requireSize(b, 1 + n * 6, "Motion")
+        return List(n) { MotionSample(r.i16(), r.i16(), r.i16()) }
     }
 }

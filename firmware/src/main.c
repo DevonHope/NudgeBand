@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/bluetooth/services/bas.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
@@ -48,6 +49,11 @@ static struct activity_acc acc;
 
 static void repeat_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(repeat_work, repeat_fn);
+static void test_alarm_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(test_alarm_work, test_alarm_fn);
+
+/* Debug motion stream: set from the BT thread, applied by the main loop (it owns the sensor). */
+static atomic_t motion_want;
 
 uint32_t band_now_utc(void)
 {
@@ -79,11 +85,17 @@ static void rearm_locked(void)
 void band_set_time(const struct nb_time *t)
 {
 	k_mutex_lock(&lock, K_FOREVER);
+	/* The app writes the time on every connect, and auto-reconnect can connect at night.
+	 * A small correction must not re-arm, because that wipes tonight's smart-wake history. */
+	uint32_t before = time_set ? band_now_utc() : 0;
+	int32_t drift = (int32_t)(t->utc - before);
+	bool small = time_set && t->tz_offset_min == tz_offset_min && drift > -120 && drift < 120;
+
 	utc_at_set = t->utc;
 	uptime_at_set_ms = k_uptime_get();
 	tz_offset_min = t->tz_offset_min;
 	time_set = true;
-	if (state == NB_STATE_IDLE || state == NB_STATE_TRACKING) {
+	if (!small && (state == NB_STATE_IDLE || state == NB_STATE_TRACKING)) {
 		rearm_locked();
 	}
 	k_mutex_unlock(&lock);
@@ -224,9 +236,60 @@ void band_stop_buzz(void)
 	haptics_stop();
 }
 
+static void test_alarm_fn(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	k_mutex_lock(&lock, K_FOREVER);
+	if (state != NB_STATE_WAKING && state != NB_STATE_WAIT_REPEAT) {
+		wake_locked(NB_WAKE_TEST);
+	}
+	k_mutex_unlock(&lock);
+	ble_status_changed();
+}
+
+enum nb_cp_result band_test_alarm(uint8_t delay_s)
+{
+	enum nb_cp_result r = NB_CP_OK;
+
+	k_mutex_lock(&lock, K_FOREVER);
+	if (state == NB_STATE_WAKING || state == NB_STATE_WAIT_REPEAT) {
+		r = NB_CP_BUSY;
+	} else {
+		LOG_INF("test alarm in %u s", delay_s);
+		k_work_reschedule(&test_alarm_work, K_SECONDS(delay_s));
+	}
+	k_mutex_unlock(&lock);
+	return r;
+}
+
+static atomic_t power_changed;
+
+static void power_settle_fn(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	atomic_set(&power_changed, 1);
+	k_sem_give(&fifo_ready);
+}
+static K_WORK_DELAYABLE_DEFINE(power_settle_work, power_settle_fn);
+
+void band_power_changed(void)
+{
+	atomic_set(&power_changed, 1);
+	k_sem_give(&fifo_ready);
+	/* Read again once the charger has settled (STAT and the battery reading lag the edge). */
+	k_work_reschedule(&power_settle_work, K_SECONDS(1));
+}
+
+void band_motion_stream(bool on)
+{
+	atomic_set(&motion_want, on ? 1 : 0);
+	k_sem_give(&fifo_ready); /* let the main loop apply it now */
+}
+
 void band_dismiss(void)
 {
 	k_mutex_lock(&lock, K_FOREVER);
+	k_work_cancel_delayable(&test_alarm_work);
 	haptics_stop();
 	k_work_cancel_delayable(&repeat_work);
 	if (state == NB_STATE_WAKING || state == NB_STATE_WAIT_REPEAT ||
@@ -362,15 +425,33 @@ int main(void)
 
 	epoch_end_ms = k_uptime_get() + EPOCH_S * 1000;
 	uint32_t epochs = 0;
+	bool streaming = false;
 
 	for (;;) {
 		/* The FIFO interrupt normally wakes us every 2 s; the timeout covers a missed one. */
 		(void)k_sem_take(&fifo_ready, K_SECONDS(3));
 
+		if (atomic_cas(&power_changed, 1, 0)) {
+			battery_refresh(); /* docked/undocked or charging changed: notify the app */
+		}
+
+		bool want = atomic_get(&motion_want) != 0;
+
+		if (want != streaming && err == 0) {
+			/* Small FIFO batches while streaming (about 4 updates a second), else one per 2 s. */
+			if (accel_set_batch(want ? NB_MOTION_MAX_SAMPLES : ACCEL_FIFO_WTM) == 0) {
+				streaming = want;
+				LOG_INF("motion stream %s", want ? "on" : "off");
+			}
+		}
+
 		int n = accel_read_fifo(batch, ARRAY_SIZE(batch));
 
 		if (n > 0) {
 			activity_add(&acc, batch, (uint32_t)n);
+			if (streaming) {
+				ble_motion_send(batch, n);
+			}
 		}
 		/* TODO(TODO.md 3.1): mark epochs as "no data" (0xFFFF) while docked or off the wrist. */
 		while (k_uptime_get() >= epoch_end_ms) {

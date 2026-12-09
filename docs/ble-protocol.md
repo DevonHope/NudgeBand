@@ -31,10 +31,14 @@ tested now.
 - All NudgeBand characteristics except Status need an **encrypted** link for writes.
 - The band keeps one bond. A new phone, or a phone that lost its keys, can pair again without
   clearing it first (fw 0.8: the new pairing replaces the stored bond).
-- The app waits for pairing to finish before its first write (one Android prompt), clears
-  Android's cached service table on each connect (the table changes between firmware versions),
+- The app waits for pairing to finish before its first write (one Android prompt), uses
+  Android's cached service table (the band sends Service Changed when it changes) and clears it only if the NudgeBand service is missing,
   and if the phone's bond is stale (band erased or reflashed) it removes it and pairs again once.
-  It retries a connect that fails with GATT error 133 up to 3 times.
+  It retries a connect that fails with GATT error 133 up to 3 times. It only treats the phone's
+  bond as stale when the band drops the link for a key problem (0x05, 0x06, 0x3D), never because
+  one operation raced the link's encryption.
+- While the app is on screen it reconnects to the saved band by itself (on open, on return, and
+  after a drop), retrying every 3 s doubling up to 30 s, until the user taps Disconnect.
 
 ## Services
 
@@ -55,6 +59,7 @@ NudgeBand UUIDs share the base `a56eXXXX-a414-4c37-89d9-4dcc3036748e`:
 | Control point | `0x0005` | write, indicate | 1 to 20 |
 | Sleep log | `0x0006` | notify | up to MTU - 3 |
 | Name | `0x0007` | read, write (encrypted) | 1 to 20 (fw 0.7+) |
+| Motion (debug) | `0x0008` | notify | 7, 13 or 19 (fw 0.9+) |
 
 The app asks for an ATT MTU of 247. Everything must still work at the default MTU of 23.
 
@@ -127,6 +132,7 @@ Write with response. The band answers each command with an **indication**:
 | `0x04` | LOG_CLEAR | none |
 | `0x05` | DISMISS | none (stops today's alarm) |
 | `0x06` | IDENTIFY | none (blink the LED twice) |
+| `0x07` | TEST_ALARM | u8 delay seconds (0 to 255). After the delay, runs the full wake-up with the saved alarm settings (ramp, buzz, repeats); last wake reason 3. DISMISS stops it, also during the delay. Busy (3) while already waking. fw 0.9+ |
 
 | Result | Meaning |
 | --- | --- |
@@ -190,6 +196,21 @@ N fits the MTU: N = (MTU - 3 - 9) / 2, so 5 at the default MTU of 23 and 117 at 
 The app checks that sequence numbers have no gaps and that the END count matches; if not, it asks
 again.
 
+### Motion (`0x0008`, debug)
+
+Live accelerometer readings for the app's Test tab. Off unless the app turns on notifications;
+the band turns it off when the link drops, and the app turns it off after every connect (a
+bonded phone's subscription is otherwise restored). While on, the band reads its FIFO in batches
+of 3 samples (about 4 notifications a second at 12.5 Hz) instead of one batch per 2 s, which
+costs battery. Sleep tracking keeps running unchanged.
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | u8 | count n (1 to 3) |
+| 1 + 6i | i16 | x in mg |
+| 3 + 6i | i16 | y in mg |
+| 5 + 6i | i16 | z in mg |
+
 ## Smart-wake rule
 
 This is the firmware's rule (`firmware/src/smartwake.c`). The app mirrors it to draw past nights and
@@ -213,3 +234,5 @@ All numbers are first guesses and will be tuned from real nights.
 - v1 draft (2026-11-10): first version, agreed between the app and firmware threads: 30 s epochs,
   u16 activity in mg, intensity 0-255 plus pattern id, firmware version and last wake in Status.
   Smart-wake rule replaced with the firmware's median-threshold rule; band-side dismiss is TBD.
+- fw 0.9 (2026-12-09): Motion characteristic `0x0008` (debug stream, notify) and control opcode
+  `0x07` TEST_ALARM (full wake-up after a delay).
