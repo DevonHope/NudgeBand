@@ -102,6 +102,12 @@ data class NightConfig(
     /** Start [undockDelayMinutes] after the band is taken off the dock. */
     val whenUndocked: Boolean = false,
     val undockDelayMinutes: Int = 15,
+    /**
+     * Move to stop: 0 = off, else 30-180. While the alarm rings, moving this many seconds without a
+     * break (getting up, walking) stops it. Only the pauses between buzzes count (the motor shakes
+     * the sensor). Saved with the night settings because the alarm config is a fixed size.
+     */
+    val moveStopSeconds: Int = 0,
 ) {
     val automatic get() = !atTime && !whenUndocked
 
@@ -109,6 +115,7 @@ data class NightConfig(
         if (hour !in 0..23) add("hour must be 0-23")
         if (minute !in 0..59) add("minute must be 0-59")
         if (undockDelayMinutes !in 0..MAX_DELAY_MINUTES) add("undock delay must be 0-$MAX_DELAY_MINUTES minutes")
+        if (moveStopSeconds != 0 && moveStopSeconds !in MOVE_STOP_MIN..MOVE_STOP_MAX) add("move to stop must be off or $MOVE_STOP_MIN-$MOVE_STOP_MAX s")
     }
 
     fun encode(): ByteArray {
@@ -116,7 +123,7 @@ data class NightConfig(
         require(problems.isEmpty()) { problems.joinToString() }
         val flags = (if (atTime) 1 else 0) or (if (whenUndocked) 2 else 0)
         return ByteWriter(SIZE).u8(VERSION).u8(flags).u8(hour).u8(minute).u8(undockDelayMinutes)
-            .u8(0).u8(0).u8(0).bytes
+            .u8(moveStopSeconds).u8(0).u8(0).bytes
     }
 
     companion object {
@@ -124,6 +131,8 @@ data class NightConfig(
         const val VERSION = 1
         const val MAX_DELAY_MINUTES = 120
         const val AUTO_HOURS = 9
+        const val MOVE_STOP_MIN = 30
+        const val MOVE_STOP_MAX = 180
 
         fun decode(b: ByteArray): NightConfig {
             requireSize(b, SIZE, "Night settings")
@@ -134,6 +143,7 @@ data class NightConfig(
             return NightConfig(
                 atTime = flags and 1 != 0, hour = r.u8(), minute = r.u8(),
                 whenUndocked = flags and 2 != 0, undockDelayMinutes = r.u8(),
+                moveStopSeconds = r.u8(),
             )
         }
     }

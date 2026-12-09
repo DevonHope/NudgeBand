@@ -152,6 +152,8 @@ fun AlarmScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
                 }
             }
 
+            if (bandHasNight) MoveToStopCard(nightDraft) { nightDraft = it }
+
             NightCard(
                 night = nightDraft,
                 alarm = draft,
@@ -287,6 +289,39 @@ private fun NightCard(
                 )
             }
             Text(nightSummary(night, alarm), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** Move to stop: moving for a while (getting up, walking) stops the ringing alarm. */
+@Composable
+private fun MoveToStopCard(night: NightConfig, onChange: (NightConfig) -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Move to stop", style = MaterialTheme.typography.titleMedium)
+                    Text("Get up and move to turn the alarm off", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(
+                    checked = night.moveStopSeconds > 0,
+                    onCheckedChange = { onChange(night.copy(moveStopSeconds = if (it) 60 else 0)) },
+                )
+            }
+            if (night.moveStopSeconds > 0) {
+                Text("Keep moving for ${night.moveStopSeconds} s")
+                Slider(
+                    value = night.moveStopSeconds.toFloat(),
+                    onValueChange = { onChange(night.copy(moveStopSeconds = (it / 10).roundToInt() * 10)) },
+                    valueRange = NightConfig.MOVE_STOP_MIN.toFloat()..NightConfig.MOVE_STOP_MAX.toFloat(),
+                    steps = (NightConfig.MOVE_STOP_MAX - NightConfig.MOVE_STOP_MIN) / 10 - 1,
+                )
+                Text(
+                    "Only the pauses between buzzes count, because the motor shakes the band. A short stop " +
+                        "(a few seconds) starts the count again. Stop alarm in the app still works.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
     }
 }

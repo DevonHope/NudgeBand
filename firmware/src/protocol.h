@@ -63,6 +63,8 @@ struct NB_PACKED nb_alarm_cfg {
 #define NB_NIGHT_FLAG_UNDOCKED 0x02 /* start undock_delay_min after the band leaves the dock */
 #define NB_NIGHT_AUTO_H        9
 #define NB_NIGHT_MAX_DELAY_MIN 120
+#define NB_MOVE_STOP_MIN_S     30
+#define NB_MOVE_STOP_MAX_S     180
 
 struct NB_PACKED nb_night_cfg {
 	uint8_t version;
@@ -70,7 +72,8 @@ struct NB_PACKED nb_night_cfg {
 	uint8_t hour; /* local */
 	uint8_t minute;
 	uint8_t undock_delay_min;
-	uint8_t reserved[3];
+	uint8_t move_stop_s; /* 0 off, else 30-180: moving this long stops a ringing alarm */
+	uint8_t reserved[2];
 };
 
 enum nb_state {

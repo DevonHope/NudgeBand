@@ -115,7 +115,7 @@ class MockBand(
             else {
                 val cfg = runCatching { NightConfig.decode(value) }.getOrNull()
                 // Like the firmware: unknown flag bits or out-of-range values are refused.
-                if (cfg == null || cfg.validate().isNotEmpty() || value[1].toInt() and 0xFC != 0) Att.VALUE_NOT_ALLOWED
+                if (cfg == null || cfg.validate().isNotEmpty() || value[1].toInt() and 0xFC != 0 || value[6].toInt() != 0 || value[7].toInt() != 0) Att.VALUE_NOT_ALLOWED
                 else {
                     night = cfg
                     nightSaved = true

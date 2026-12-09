@@ -26,5 +26,6 @@ target_sources(app PRIVATE
 	src/protocol.c
 	src/battery.c
 	src/night.c
+	src/movestop.c
 	src/sleeplog.c
 )

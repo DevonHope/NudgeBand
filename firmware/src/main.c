@@ -20,6 +20,7 @@
 #include "charge_led.h"
 #include "haptics.h"
 #include "led.h"
+#include "movestop.h"
 #include "night.h"
 #include "pmic.h"
 #include "sleeplog_store.h"
@@ -424,9 +425,9 @@ void band_motion_stream(bool on)
 	k_sem_give(&fifo_ready); /* let the main loop apply it now */
 }
 
-void band_dismiss(void)
+/* how: logged with the DISMISSED event, 0 = from the app, 1 = by moving (move to stop). */
+static void dismiss_locked(uint8_t how)
 {
-	k_mutex_lock(&lock, K_FOREVER);
 	k_work_cancel_delayable(&test_alarm_work);
 	haptics_stop();
 	k_work_cancel_delayable(&repeat_work);
@@ -438,7 +439,7 @@ void band_dismiss(void)
 			uint32_t now = band_now_utc();
 
 			if (now) {
-				sleeplog_store_event(now, NB_EV_DISMISSED, 0);
+				sleeplog_store_event(now, NB_EV_DISMISSED, how);
 			}
 			if (state == NB_STATE_IN_WINDOW) {
 				done_alarm_utc = next_alarm_utc; /* up early: this alarm is done */
@@ -451,8 +452,46 @@ void band_dismiss(void)
 			rearm_locked();
 		}
 	}
+}
+
+void band_dismiss(void)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	dismiss_locked(0);
 	k_mutex_unlock(&lock);
 	ble_status_changed();
+}
+
+/*
+ * Move to stop (Night settings move_stop_s): while the alarm rings, moving for that long without
+ * a break stops it like a dismiss. Fed every FIFO batch from the main loop.
+ */
+static struct movestop mstop;
+
+static void move_stop_batch(const struct accel_sample *s, int n, bool motor_on)
+{
+	static bool motor_was_on;
+	bool stop = false;
+	/* A batch that straddles the motor stopping still holds some of its shaking: skip it too. */
+	bool shaky = motor_on || motor_was_on;
+
+	motor_was_on = motor_on;
+	k_mutex_lock(&lock, K_FOREVER);
+	if ((state == NB_STATE_WAKING || state == NB_STATE_WAIT_REPEAT) && night_cfg.move_stop_s) {
+		if (shaky) {
+			movestop_skip(&mstop);
+		} else if (movestop_feed(&mstop, s, (uint32_t)n, night_cfg.move_stop_s)) {
+			LOG_INF("move to stop: moved %u s, alarm stopped", night_cfg.move_stop_s);
+			dismiss_locked(1);
+			stop = true;
+		}
+	} else {
+		movestop_reset(&mstop);
+	}
+	k_mutex_unlock(&lock);
+	if (stop) {
+		ble_status_changed();
+	}
 }
 
 /* IDENTIFY: blink the LED blue twice (on 250 ms, off 250 ms) from a work item, so the Bluetooth
@@ -628,6 +667,7 @@ int main(void)
 		int n = accel_read_fifo(batch, ARRAY_SIZE(batch));
 
 		if (n > 0) {
+			move_stop_batch(batch, n, haptics_busy());
 			activity_add(&acc, batch, (uint32_t)n);
 			if (streaming) {
 				ble_motion_send(batch, n);

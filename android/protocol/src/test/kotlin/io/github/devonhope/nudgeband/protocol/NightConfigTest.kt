@@ -13,6 +13,14 @@ class NightConfigTest {
         assertEquals(c, NightConfig.decode(c.encode()))
     }
 
+    @Test fun moveToStopIsByte5() {
+        val c = NightConfig(moveStopSeconds = 60)
+        assertEquals(60, c.encode()[5].toInt())
+        assertEquals(c, NightConfig.decode(c.encode()))
+        assertFailsWith<IllegalArgumentException> { NightConfig(moveStopSeconds = 20).encode() }
+        assertEquals(MockBand.Att.VALUE_NOT_ALLOWED, MockBand().write(NudgeUuids.NIGHT, byteArrayOf(1, 0, 22, 0, 15, 10, 0, 0)))
+    }
+
     @Test fun defaultIsAutomatic() {
         assertTrue(NightConfig().automatic)
         assertContentEquals(byteArrayOf(1, 0, 22, 0, 15, 0, 0, 0), NightConfig().encode())

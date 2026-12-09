@@ -32,14 +32,18 @@ void nb_night_cfg_default(struct nb_night_cfg *cfg)
 	cfg->hour = 22;
 	cfg->minute = 0;
 	cfg->undock_delay_min = 15;
-	cfg->reserved[0] = cfg->reserved[1] = cfg->reserved[2] = 0;
+	cfg->move_stop_s = 0; /* off until the user turns it on */
+	cfg->reserved[0] = cfg->reserved[1] = 0;
 }
 
 bool nb_night_cfg_valid(const struct nb_night_cfg *cfg)
 {
 	return cfg->version == NB_NIGHT_VERSION &&
 	       (cfg->flags & ~(NB_NIGHT_FLAG_AT_TIME | NB_NIGHT_FLAG_UNDOCKED)) == 0 &&
-	       cfg->hour < 24 && cfg->minute < 60 && cfg->undock_delay_min <= NB_NIGHT_MAX_DELAY_MIN;
+	       cfg->hour < 24 && cfg->minute < 60 && cfg->undock_delay_min <= NB_NIGHT_MAX_DELAY_MIN &&
+	       (cfg->move_stop_s == 0 ||
+		(cfg->move_stop_s >= NB_MOVE_STOP_MIN_S && cfg->move_stop_s <= NB_MOVE_STOP_MAX_S)) &&
+	       cfg->reserved[0] == 0 && cfg->reserved[1] == 0;
 }
 
 bool nb_time_valid(const struct nb_time *t)

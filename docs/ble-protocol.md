@@ -135,7 +135,8 @@ night goes into the sleep log and into smart wake's threshold (the median of the
 | 2 | u8 | hour | local time, 0 to 23 (bit 0) |
 | 3 | u8 | minute | 0 to 59 |
 | 4 | u8 | undock delay minutes | 0 to 120 (bit 1): start this long after leaving the dock |
-| 5 | 3 x u8 | reserved | 0 |
+| 5 | u8 | move to stop seconds | 0 = off (default), else 30 to 180: while the alarm rings, moving this long without a break stops it like a dismiss (event 4, argument 1). Only batches with the motor off count; two still batches (about 4 s) restart the count |
+| 6 | 2 x u8 | reserved | 0 |
 
 - With both flags set, the night starts at **whichever comes first**.
 - With neither set (the default), the night is the **9 hours before the alarm**.

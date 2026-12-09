@@ -3,6 +3,7 @@
 
 #include "activity.h"
 #include "alarm.h"
+#include "movestop.h"
 #include "night.h"
 #include "sleeplog.h"
 #include "smartwake.h"
@@ -242,11 +243,94 @@ static void test_night_log_survives_rearm(void)
 	CHECK(night.epochs[599] == 80);
 }
 
+void test_movestop(void);
+
 void test_night(void)
 {
+	test_movestop();
 	test_dismiss_in_window();
 	test_night_log_survives_rearm();
 	test_night_start();
 	test_docked_epochs();
 	test_sleeplog();
+}
+
+/* Move to stop (src/movestop.c). */
+static struct accel_sample mbatch[25];
+
+/* 25 samples (2 s) swinging by amp mg on x. */
+static void make_batch(int16_t amp)
+{
+	for (int i = 0; i < 25; i++) {
+		mbatch[i].x = (int16_t)(i % 2 ? amp : -amp);
+		mbatch[i].y = 0;
+		mbatch[i].z = 1000;
+	}
+}
+
+void test_movestop(void)
+{
+	struct movestop m;
+	struct nb_night_cfg c;
+	bool stopped = false;
+	int batches;
+
+	/* Setting: 0 off, 30-180 s. */
+	nb_night_cfg_default(&c);
+	CHECK(c.move_stop_s == 0 && nb_night_cfg_valid(&c));
+	c.move_stop_s = 60;
+	CHECK(nb_night_cfg_valid(&c));
+	c.move_stop_s = 20;
+	CHECK(!nb_night_cfg_valid(&c));
+	c.move_stop_s = 181;
+	CHECK(!nb_night_cfg_valid(&c));
+
+	/* Walking (300 mg swings every sample = ~7 g/s): stops after 60 s, not before. */
+	movestop_reset(&m);
+	make_batch(150);
+	for (batches = 1; batches <= 40 && !stopped; batches++) {
+		stopped = movestop_feed(&m, mbatch, 25, 60);
+	}
+	CHECK(stopped);
+	CHECK(batches - 1 == 31); /* first batch has 24 steps; 60 s = 750 steps */
+
+	/* Still on the bed: never. */
+	movestop_reset(&m);
+	make_batch(5);
+	stopped = false;
+	for (int i = 0; i < 100; i++) {
+		stopped |= movestop_feed(&m, mbatch, 25, 60);
+	}
+	CHECK(!stopped);
+
+	/* Moving 40 s, still 4 s, moving 40 s: the break restarts the count. */
+	movestop_reset(&m);
+	stopped = false;
+	for (int i = 0; i < 20; i++) {
+		make_batch(150);
+		stopped |= movestop_feed(&m, mbatch, 25, 60);
+	}
+	make_batch(0);
+	stopped |= movestop_feed(&m, mbatch, 25, 60);
+	stopped |= movestop_feed(&m, mbatch, 25, 60);
+	CHECK(m.moving_ms == 0);
+	for (int i = 0; i < 20; i++) {
+		make_batch(150);
+		stopped |= movestop_feed(&m, mbatch, 25, 60);
+	}
+	CHECK(!stopped);
+
+	/* One still batch (2 s, e.g. a pause) is forgiven; motor-on batches neither add nor reset. */
+	movestop_reset(&m);
+	make_batch(150);
+	for (int i = 0; i < 10; i++) {
+		(void)movestop_feed(&m, mbatch, 25, 60);
+	}
+	uint32_t before = m.moving_ms;
+
+	make_batch(0);
+	(void)movestop_feed(&m, mbatch, 25, 60);
+	movestop_skip(&m);
+	CHECK(m.moving_ms == before);
+	CHECK(!movestop_feed(&m, mbatch, 25, 0)); /* target 0 = off */
 }
