@@ -1,12 +1,12 @@
 package io.github.devonhope.nudgeband.update
 
-import android.content.ActivityNotFoundException
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.core.content.FileProvider
 import io.github.devonhope.nudgeband.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,7 +22,7 @@ import java.security.MessageDigest
 /**
  * In-app updates from this project's GitHub releases. No Google services and no account: it reads
  * the public releases list, downloads the release's APK over HTTPS, checks its SHA-256 against the
- * digest GitHub lists for it, and hands it to Android's installer. Android itself refuses an
+ * digest GitHub lists for it, and hands it to Android's PackageInstaller. Android itself refuses an
  * update signed with a different key than the installed app.
  *
  * Only api.github.com and GitHub's download hosts are contacted; nothing about the user is sent.
@@ -80,7 +80,11 @@ class AppUpdater(private val context: Context) {
         }
     }
 
-    /** Opens Android's installer, or first the "install unknown apps" setting if it's off. */
+    /**
+     * Hands the verified APK to Android's PackageInstaller (no file is shared with other apps).
+     * Android shows its own confirmation, and refuses an APK that isn't this app signed with the
+     * same key. If installing apps is off for NudgeBand, opens that setting first.
+     */
     fun install(apk: File): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
@@ -88,15 +92,28 @@ class AppUpdater(private val context: Context) {
             runCatching { context.startActivity(settings) }
             return false
         }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
-        val intent = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
-            context.startActivity(intent)
+            val installer = context.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            params.setAppPackageName(context.packageName) // only this app can be updated
+            val id = installer.createSession(params)
+            installer.openSession(id).use { session ->
+                apk.inputStream().use { input ->
+                    session.openWrite("nudgeband.apk", 0, apk.length()).use { out ->
+                        input.copyTo(out)
+                        session.fsync(out)
+                    }
+                }
+                val callback = PendingIntent.getBroadcast(
+                    context, id,
+                    Intent(context, InstallResultReceiver::class.java).setPackage(context.packageName),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                )
+                session.commit(callback.intentSender)
+            }
             true
-        } catch (e: ActivityNotFoundException) {
-            _state.value = State.Failed("No installer found on this phone")
+        } catch (e: Exception) {
+            _state.value = State.Failed("Install failed: ${e.message ?: e.javaClass.simpleName}")
             false
         }
     }
