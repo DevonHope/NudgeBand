@@ -119,7 +119,9 @@ Dismiss: the `DISMISS` command from the app always works. While the alarm is in 
 ringing (Status state 2, 3 or 4, or by the saved alarm's schedule before the band has connected),
 the app shows a "Stop alarm" popup on every tab; it connects if needed and repeats `DISMISS` until
 Status leaves those states (up to 3 minutes). Dismissing in the window skips that morning's alarm;
-the band then waits in state 6 and re-arms 1 h after the alarm time (fw 0.10+). Dismissing on the band itself is TBD
+the band then waits in state 6 and re-arms 1 h after the alarm time (fw 0.10+).
+Any dismiss of a ringing alarm or open window ends with two short buzzes (about 0.5 s) so the
+wearer feels that it is off (fw 0.10+). Dismissing on the band itself is TBD
 (tap in the pauses between buzzes, or sustained movement): double-tap detection needs a 400 Hz+
 sample rate, the band samples at 12.5 Hz, and the motor's shaking looks like taps.
 

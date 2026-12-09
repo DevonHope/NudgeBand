@@ -425,6 +425,16 @@ void band_motion_stream(bool on)
 	k_sem_give(&fifo_ready); /* let the main loop apply it now */
 }
 
+/* Two short buzzes after the alarm is turned off, so the wearer knows it's off (user, 2026-12-09).
+ * A work item: dismiss can come from a Bluetooth callback, which must not drive the motor (I2C,
+ * sleeps) or it overflows the BT stack. */
+static void confirm_off_fn(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	(void)haptics_confirm(alarm_cfg.intensity);
+}
+static K_WORK_DELAYABLE_DEFINE(confirm_off_work, confirm_off_fn);
+
 /* how: logged with the DISMISSED event, 0 = from the app, 1 = by moving (move to stop). */
 static void dismiss_locked(uint8_t how)
 {
@@ -434,6 +444,9 @@ static void dismiss_locked(uint8_t how)
 	if (state == NB_STATE_WAKING || state == NB_STATE_WAIT_REPEAT ||
 	    state == NB_STATE_IN_WINDOW) {
 		bool test = state != NB_STATE_IN_WINDOW && last_wake_reason == NB_WAKE_TEST;
+
+		/* After a short gap, so the stop is felt as a pause before the two beats. */
+		k_work_reschedule(&confirm_off_work, K_MSEC(400));
 
 		if (!test) {
 			uint32_t now = band_now_utc();
