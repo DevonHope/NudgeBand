@@ -24,6 +24,11 @@ LOG_MODULE_REGISTER(charge_led, LOG_LEVEL_INF);
 
 #define DEBOUNCE_MS 300
 #define POLL_S      5
+/* A fault must be read this many times in a row, FAULT_RECHECK_MS apart, before the light turns
+ * red. Device test 2026-12-09: red flashed briefly on docking. The charger latches a fault (input
+ * under-voltage while the pogo pins settle) that clears when read, so the next read is clean. */
+#define FAULT_CONFIRM    3
+#define FAULT_RECHECK_MS 1000
 
 /* Kept dim: the band may sit on a bedside dock at night. PWM 0-255 at 5 mA full scale. */
 struct rgb {
@@ -71,6 +76,7 @@ static void work_fn(struct k_work *w)
 {
 	static enum pmic_chg_state last = PMIC_CHG_UNDOCKED;
 	static bool first = true;
+	static uint8_t fault_reads;
 	enum pmic_chg_state s;
 	struct rgb c;
 
@@ -79,6 +85,18 @@ static void work_fn(struct k_work *w)
 		return; /* charge_led_hold(false) re-checks */
 	}
 	s = pmic_charge_state();
+	if (s != PMIC_CHG_FAULT) {
+		fault_reads = 0;
+	} else if (++fault_reads < FAULT_CONFIRM) {
+		/* Not confirmed yet: keep the light as it was (amber if just docked) and look again. */
+		if (!lit) {
+			c = colour_for(PMIC_CHG_UNKNOWN);
+			(void)led_set(c.r, c.g, c.b);
+			lit = true;
+		}
+		k_work_reschedule(&work, K_MSEC(FAULT_RECHECK_MS));
+		return;
+	}
 	if (s != last || first) {
 		LOG_INF("%s", state_names[s]);
 		if (!first) {

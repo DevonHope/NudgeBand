@@ -333,7 +333,11 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         val c = _connection.value
         val status = if (c.link.value is LinkState.Connected) c.status.value else null
         val offset = TimeZone.getDefault().getOffset(nowMs) / 60_000
-        val key = AlarmStop.alarmKey(status, c.alarm.value ?: _savedAlarm.value, nowMs / 1000, offset)
+        val alarm = c.alarm.value ?: _savedAlarm.value
+        AlarmStop.finishedAlarm(status, alarm, nowMs / 1000, offset)?.let { done ->
+            if (done != _stoppedAlarm.value) hideStopPopup(done)
+        }
+        val key = AlarmStop.alarmKey(status, alarm, nowMs / 1000, offset)
         return key?.takeIf { it != _stoppedAlarm.value || _stopping.value }
     }
 

@@ -7,6 +7,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/bluetooth/services/bas.h>
+#include <zephyr/drivers/hwinfo.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
 
@@ -651,6 +652,44 @@ static void acc_int1_isr(const struct device *dev, struct gpio_callback *cb, uin
 	k_sem_give(&fifo_ready);
 }
 
+/*
+ * Why the band last restarted (device test 2026-12-09: a possible reset while buzzing off the dock).
+ * Logged first thing, so it sits at the top of the RTT buffer until the dock's probe reads it, even
+ * if the band restarted away from the dock. On the nRF54L a power-on or brown-out sets no bit, so
+ * 0 means "power came up" (battery connected, or the supply dipped too low).
+ */
+static void log_reset_cause(void)
+{
+	static const struct {
+		uint32_t bit;
+		const char *name;
+	} names[] = {
+		{RESET_PIN, "reset pin"},          {RESET_SOFTWARE, "software"},
+		{RESET_BROWNOUT, "brown-out"},     {RESET_POR, "power-on"},
+		{RESET_WATCHDOG, "watchdog"},      {RESET_DEBUG, "debugger"},
+		{RESET_SECURITY, "security"},      {RESET_LOW_POWER_WAKE, "wake from off"},
+		{RESET_CPU_LOCKUP, "CPU lockup"},  {RESET_CLOCK, "clock"},
+		{RESET_HARDWARE, "hardware"},      {RESET_USER, "user"},
+		{RESET_TEMPERATURE, "temperature"},
+	};
+	uint32_t cause = 0;
+	int err = hwinfo_get_reset_cause(&cause);
+
+	if (err) {
+		LOG_WRN("Reset cause: not available (%d)", err);
+		return;
+	}
+	if (cause == 0) {
+		LOG_WRN("Reset cause: 0x0 (power-on or brown-out)");
+	}
+	for (size_t i = 0; i < ARRAY_SIZE(names); i++) {
+		if (cause & names[i].bit) {
+			LOG_WRN("Reset cause: 0x%x includes %s", cause, names[i].name);
+		}
+	}
+	(void)hwinfo_clear_reset_cause(); /* so the next boot shows only its own cause */
+}
+
 int main(void)
 {
 	static struct accel_sample batch[32];
@@ -658,6 +697,7 @@ int main(void)
 	int err;
 
 	LOG_INF("NudgeBand firmware %d.%d", FW_MAJOR, FW_MINOR);
+	log_reset_cause();
 
 	nb_alarm_cfg_default(&alarm_cfg);
 	nb_night_cfg_default(&night_cfg);

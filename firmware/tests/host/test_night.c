@@ -320,16 +320,42 @@ void test_movestop(void)
 	CHECK(m.moving_ms == 38000);
 	CHECK(feed_until_done(&m, 50, 20, 25) == 12); /* 22 s more */
 
-	/* Moving 40 s, still 4 s, moving 40 s: the break restarts the count. */
+	/* Moving 40 s, still 6 s, moving 40 s: the break restarts the count. */
 	movestop_reset(&m);
 	CHECK(feed_until_done(&m, 50, 20, 25) == 0);
 	make_batch(0);
 	(void)movestop_feed(&m, mbatch, 25, 60); /* finishes the window in progress */
 	CHECK(movestop_feed(&m, mbatch, 25, 60) == MOVESTOP_STILL); /* 2 s still: forgiven */
+	CHECK(movestop_feed(&m, mbatch, 25, 60) == MOVESTOP_STILL); /* 4 s still: forgiven */
 	CHECK(m.moving_ms == 40000);
-	CHECK(movestop_feed(&m, mbatch, 25, 60) == MOVESTOP_RESET); /* 4 s still */
+	CHECK(movestop_feed(&m, mbatch, 25, 60) == MOVESTOP_RESET); /* 6 s still */
 	CHECK(m.moving_ms == 0);
 	CHECK(feed_until_done(&m, 50, 20, 25) == 0);
+
+	/* Real walking from the second device test: windows of about 186, 118, 749, 818, 670 and
+	 * 2743 mg/s, over and over. The two low windows are forgiven, so 4 of every 6 windows count
+	 * (8 s per 12 s): 60 s is reached in the 8th round, about 92 s in. */
+	{
+		static const int16_t walk[6] = {17, 15, 40, 43, 37, 120};
+		int done_at = 0;
+
+		movestop_reset(&m);
+		phase = 0;
+		for (int i = 0; i < 120 && !done_at; i++) {
+			make_batch(walk[i % 6]);
+			if (movestop_feed(&m, mbatch, 25, 60) == MOVESTOP_DONE) {
+				done_at = i + 1;
+			}
+		}
+		CHECK(done_at >= 44 && done_at <= 48);
+	}
+
+	/* Rolling over in bed: one strong window every 10 s never adds up (three low windows reset). */
+	movestop_reset(&m);
+	for (int i = 0; i < 200; i++) {
+		make_batch(i % 5 == 0 ? 60 : 3);
+		CHECK(movestop_feed(&m, mbatch, 25, 60) != MOVESTOP_DONE);
+	}
 
 	/* Target 0 = off: never done. */
 	movestop_reset(&m);

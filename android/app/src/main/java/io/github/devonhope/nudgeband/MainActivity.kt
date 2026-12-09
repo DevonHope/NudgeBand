@@ -127,16 +127,26 @@ private fun StopAlarmPopup(vm: BandViewModel) {
         }
     }
     val key = alarm ?: return
-    val ringing = status?.state == BandState.WAKING || status?.state == BandState.WAITING_TO_REPEAT
+    val ringing = status?.state == BandState.WAKING
+    val paused = status?.state == BandState.WAITING_TO_REPEAT
     AlertDialog(
         onDismissRequest = {},
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-        title = { Text(if (ringing) "Alarm is going off" else "Alarm") },
+        title = {
+            Text(
+                when {
+                    ringing -> "Alarm is going off"
+                    paused -> "Alarm paused"
+                    else -> "Alarm"
+                },
+            )
+        },
         text = {
             Text(
                 when {
                     stopping -> "Stopping the alarm… keep the phone near the band."
                     ringing -> "Tap Stop alarm to stop the band buzzing."
+                    paused -> "The band is between buzzes and will buzz again soon. Stop alarm ends it now."
                     else -> "Your wake window is open. Stop alarm stops it now and skips this morning's alarm."
                 },
             )
