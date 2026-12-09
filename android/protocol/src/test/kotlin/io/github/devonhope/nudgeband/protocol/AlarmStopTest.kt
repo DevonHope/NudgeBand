@@ -43,4 +43,18 @@ class AlarmStopTest {
         assertFalse(AlarmStop.shouldOffer(null, alarm, at745 + 60, 0, stoppedAlarmUtc = at745))
         assertTrue(AlarmStop.shouldOffer(null, alarm, at745 + 60, 0, stoppedAlarmUtc = at745 - 86400))
     }
+
+    @Test fun bandDoneMeansThisAlarmIsFinished() {
+        // Band says DONE while connected: the app remembers this alarm, so a later link drop
+        // doesn't bring the popup back from the schedule.
+        val done = BandStatus(state = BandState.DONE)
+        val finished = AlarmStop.finishedAlarm(done, alarm, at745 + 200, 0)
+        assertEquals(at745, finished)
+        assertFalse(AlarmStop.shouldOffer(null, alarm, at745 + 300, 0, stoppedAlarmUtc = finished!!))
+        // Paused between buzzes is still active, and nothing is finished.
+        val paused = BandStatus(state = BandState.WAITING_TO_REPEAT, lastWakeUtc = at745)
+        assertNull(AlarmStop.finishedAlarm(paused, alarm, at745 + 60, 0))
+        assertTrue(AlarmStop.shouldOffer(paused, alarm, at745 + 60, 0, 0))
+        assertNull(AlarmStop.finishedAlarm(null, alarm, at745 + 60, 0))
+    }
 }

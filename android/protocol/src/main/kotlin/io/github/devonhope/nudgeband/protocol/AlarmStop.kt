@@ -43,6 +43,16 @@ object AlarmStop {
         return key != stoppedAlarmUtc
     }
 
+    /**
+     * The alarm (UTC) the band has finished with, or null. When the connected band says DONE
+     * (stopped, or rang out), the app remembers the scheduled alarm as stopped, so a link drop
+     * later doesn't bring the popup back from the schedule alone (device test 2026-12-09).
+     */
+    fun finishedAlarm(status: BandStatus?, alarm: AlarmConfig?, nowUtc: Long, offsetMinutes: Int): Long? {
+        if (status?.state != BandState.DONE) return null
+        return scheduledAlarm(alarm, nowUtc, offsetMinutes)
+    }
+
     /** Which alarm a popup is for (UTC), or null if nothing is in its window or ringing. */
     fun alarmKey(status: BandStatus?, alarm: AlarmConfig?, nowUtc: Long, offsetMinutes: Int): Long? {
         if (status != null) {
