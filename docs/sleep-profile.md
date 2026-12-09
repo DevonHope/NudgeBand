@@ -1,6 +1,7 @@
 # Sleep profile (design draft)
 
-Status: **proposal, not built yet.** Nothing here changes the firmware or the app until it is agreed.
+Status: step 1 (section 2) is **built in fw 0.10**, with a night-start setting the user asked for
+(Alarm tab: start at a set time and/or when taken off the dock). Sections 3-5 are still a proposal.
 
 Goal: learn how *this* wearer sleeps from the nights the band has logged, and use that to tune the
 smart wake. The band must still decide on its own overnight, with the phone off or out of range, so
@@ -32,7 +33,11 @@ So the "night" is not tied to bedtime at all. Two problems follow:
 Also: the log lives only in RAM (TODO 3.4) and `LOG_READ` is not implemented (TODO 4.4), so the app
 has no real nights yet to learn from.
 
-## 2. Fixes needed first (firmware, small)
+## 2. Fixes needed first (firmware) — done in fw 0.10
+
+Built as: Night settings characteristic `0x0009` (set time and/or undock + delay, else 9 h before
+the alarm), docked epochs as no data, 7 nights in flash, `LOG_READ` / `LOG_CLEAR`. The original
+plan was:
 
 - **Always-on ring log.** Keep the last 12 h of epochs in a ring buffer that arming never clears.
   Time set and alarm writes stop resetting it.

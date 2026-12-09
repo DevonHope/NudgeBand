@@ -8,6 +8,7 @@ enum class LogEventKind(val code: Int, val label: String) {
     DOCKED(5, "Put on dock"),
     UNDOCKED(6, "Taken off dock"),
     EXACT_ALARM(7, "Exact alarm"),
+    NIGHT_STARTED(8, "Night started"),
     UNKNOWN(0, "Unknown event");
 
     companion object {

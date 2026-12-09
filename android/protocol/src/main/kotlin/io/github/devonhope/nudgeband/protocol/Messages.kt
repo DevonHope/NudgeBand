@@ -90,12 +90,62 @@ data class AlarmConfig(
     }
 }
 
+/**
+ * Night settings characteristic (0x0009, fw 0.10+): when the band starts tracking the night.
+ * With both triggers on, whichever comes first; with neither, the 9 hours before the alarm.
+ */
+data class NightConfig(
+    /** Start at [hour]:[minute] (local), the last one before the alarm. */
+    val atTime: Boolean = false,
+    val hour: Int = 22,
+    val minute: Int = 0,
+    /** Start [undockDelayMinutes] after the band is taken off the dock. */
+    val whenUndocked: Boolean = false,
+    val undockDelayMinutes: Int = 15,
+) {
+    val automatic get() = !atTime && !whenUndocked
+
+    fun validate(): List<String> = buildList {
+        if (hour !in 0..23) add("hour must be 0-23")
+        if (minute !in 0..59) add("minute must be 0-59")
+        if (undockDelayMinutes !in 0..MAX_DELAY_MINUTES) add("undock delay must be 0-$MAX_DELAY_MINUTES minutes")
+    }
+
+    fun encode(): ByteArray {
+        val problems = validate()
+        require(problems.isEmpty()) { problems.joinToString() }
+        val flags = (if (atTime) 1 else 0) or (if (whenUndocked) 2 else 0)
+        return ByteWriter(SIZE).u8(VERSION).u8(flags).u8(hour).u8(minute).u8(undockDelayMinutes)
+            .u8(0).u8(0).u8(0).bytes
+    }
+
+    companion object {
+        const val SIZE = 8
+        const val VERSION = 1
+        const val MAX_DELAY_MINUTES = 120
+        const val AUTO_HOURS = 9
+
+        fun decode(b: ByteArray): NightConfig {
+            requireSize(b, SIZE, "Night settings")
+            val r = ByteReader(b)
+            val version = r.u8()
+            if (version != VERSION) throw ProtocolException("unknown night settings version $version")
+            val flags = r.u8()
+            return NightConfig(
+                atTime = flags and 1 != 0, hour = r.u8(), minute = r.u8(),
+                whenUndocked = flags and 2 != 0, undockDelayMinutes = r.u8(),
+            )
+        }
+    }
+}
+
 enum class BandState(val code: Int, val label: String) {
     IDLE(0, "Idle"),
     TRACKING(1, "Tracking sleep"),
     IN_WINDOW(2, "In wake window"),
     WAKING(3, "Waking you"),
-    WAITING_TO_REPEAT(4, "Waiting to buzz again");
+    WAITING_TO_REPEAT(4, "Waiting to buzz again"),
+    WAITING_FOR_NIGHT(5, "Waiting for the night to start");
 
     companion object {
         fun fromCode(c: Int) = entries.firstOrNull { it.code == c } ?: IDLE
@@ -125,6 +175,10 @@ data class BandStatus(
     val logHasData: Boolean = false,
     /** The band's alarm was set by the app (kept in flash), not its default. Firmware 0.7+. */
     val alarmSaved: Boolean = false,
+    /** Night settings were set by the app (kept in flash). Firmware 0.10+. */
+    val nightSaved: Boolean = false,
+    /** Tonight's tracking has started. Firmware 0.10+. */
+    val nightStarted: Boolean = false,
     val nextAlarmUtc: Long = 0,
     val firmwareMajor: Int = 0,
     val firmwareMinor: Int = 0,
@@ -143,7 +197,7 @@ data class BandStatus(
     fun encode(): ByteArray {
         val flags = (if (docked) 1 else 0) or (if (charging) 2 else 0) or
             (if (timeSet) 4 else 0) or (if (alarmArmed) 8 else 0) or (if (logHasData) 16 else 0) or
-            (if (alarmSaved) 32 else 0)
+            (if (alarmSaved) 32 else 0) or (if (nightSaved) 64 else 0) or (if (nightStarted) 128 else 0)
         return ByteWriter(SIZE)
             .u8(VERSION).u8(state.code).u8(batteryPercent).u8(flags)
             .u32(nextAlarmUtc).u8(firmwareMajor).u8(firmwareMinor)
@@ -172,6 +226,7 @@ data class BandStatus(
                 docked = flags and 1 != 0, charging = flags and 2 != 0,
                 timeSet = flags and 4 != 0, alarmArmed = flags and 8 != 0,
                 logHasData = flags and 16 != 0, alarmSaved = flags and 32 != 0,
+                nightSaved = flags and 64 != 0, nightStarted = flags and 128 != 0,
                 nextAlarmUtc = next, firmwareMajor = major, firmwareMinor = minor,
                 lastWakeReason = reason, lastWakeUtc = r.u32(), storedEpochs = r.u16(),
             )

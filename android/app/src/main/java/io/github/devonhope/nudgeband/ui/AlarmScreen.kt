@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.devonhope.nudgeband.BandViewModel
 import io.github.devonhope.nudgeband.band.LinkState
 import io.github.devonhope.nudgeband.protocol.AlarmConfig
+import io.github.devonhope.nudgeband.protocol.NightConfig
 import io.github.devonhope.nudgeband.protocol.VibrationPattern
 import kotlin.math.roundToInt
 
@@ -63,7 +64,18 @@ fun AlarmScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
     var draft by remember { mutableStateOf(reference ?: AlarmConfig(enabled = true)) }
     LaunchedEffect(reference) { reference?.let { draft = it } }
     var pickTime by remember { mutableStateOf(false) }
-    val changed = reference == null || draft != reference
+
+    // Night settings (fw 0.10+): edited and saved together with the alarm.
+    val bandNight by connection.night.collectAsStateWithLifecycle()
+    val savedNight by vm.savedNight.collectAsStateWithLifecycle()
+    val nightReference = if (connected) bandNight ?: savedNight else savedNight
+    var nightDraft by remember { mutableStateOf(nightReference ?: NightConfig()) }
+    LaunchedEffect(nightReference) { nightReference?.let { nightDraft = it } }
+    var pickNightTime by remember { mutableStateOf(false) }
+    val bandHasNight = !connected || bandNight != null
+    val nightChanged = bandHasNight && nightDraft != (nightReference ?: NightConfig())
+
+    val changed = reference == null || draft != reference || nightChanged
 
     Column(modifier.fillMaxSize()) {
         Column(
@@ -140,6 +152,14 @@ fun AlarmScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
                 }
             }
 
+            NightCard(
+                night = nightDraft,
+                alarm = draft,
+                supported = bandHasNight,
+                onChange = { nightDraft = it },
+                onPickTime = { pickNightTime = true },
+            )
+
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Vibration", style = MaterialTheme.typography.titleMedium)
@@ -190,18 +210,95 @@ fun AlarmScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
                     Modifier.weight(1f),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (changed) TextButton(onClick = { reference?.let { draft = it } }, enabled = !busy && reference != null) { Text("Undo") }
-                Button(onClick = { vm.saveAlarm(draft) }, enabled = !busy && changed) {
+                if (changed) TextButton(
+                    onClick = {
+                        reference?.let { draft = it }
+                        nightDraft = nightReference ?: NightConfig()
+                    },
+                    enabled = !busy && reference != null,
+                ) { Text("Undo") }
+                Button(onClick = { vm.saveAlarm(draft, if (bandHasNight) nightDraft else null) }, enabled = !busy && changed) {
                     Text(if (connected) "Save to band" else "Save")
                 }
             }
         }
     }
 
-    if (pickTime) TimeDialog(draft, onDismiss = { pickTime = false }) { h, m ->
+    if (pickTime) TimeDialog(draft.hour, draft.minute, onDismiss = { pickTime = false }) { h, m ->
         draft = draft.copy(hour = h, minute = m)
         pickTime = false
     }
+    if (pickNightTime) TimeDialog(nightDraft.hour, nightDraft.minute, onDismiss = { pickNightTime = false }) { h, m ->
+        nightDraft = nightDraft.copy(hour = h, minute = m)
+        pickNightTime = false
+    }
+}
+
+/** When the band starts tracking the night: a set time, taking it off the dock, or automatic. */
+@Composable
+private fun NightCard(
+    night: NightConfig,
+    alarm: AlarmConfig,
+    supported: Boolean,
+    onChange: (NightConfig) -> Unit,
+    onPickTime: () -> Unit,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Night tracking", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "When the band starts recording your night. Smart wake judges light sleep against the night so far.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (!supported) {
+                Text(
+                    "This band's firmware is too old for night settings (needs 0.10 or newer).",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                return@Column
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Start at a set time")
+                    if (night.atTime) Text(formatTime(night.hour, night.minute), style = MaterialTheme.typography.headlineSmall)
+                }
+                Switch(checked = night.atTime, onCheckedChange = { onChange(night.copy(atTime = it)) })
+            }
+            if (night.atTime) OutlinedButton(onClick = onPickTime) { Text("Change start time") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Start when taken off the dock")
+                    if (night.whenUndocked) {
+                        Text(
+                            if (night.undockDelayMinutes == 0) "Right away" else "${night.undockDelayMinutes} min after",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                Switch(checked = night.whenUndocked, onCheckedChange = { onChange(night.copy(whenUndocked = it)) })
+            }
+            if (night.whenUndocked) {
+                Slider(
+                    value = night.undockDelayMinutes.toFloat(),
+                    onValueChange = { onChange(night.copy(undockDelayMinutes = (it / 5).roundToInt() * 5)) },
+                    valueRange = 0f..NightConfig.MAX_DELAY_MINUTES.toFloat(),
+                    steps = NightConfig.MAX_DELAY_MINUTES / 5 - 1,
+                )
+            }
+            Text(nightSummary(night, alarm), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+private fun nightSummary(n: NightConfig, a: AlarmConfig): String {
+    val autoStart = (a.hour * 60 + a.minute - NightConfig.AUTO_HOURS * 60 + 24 * 60) % (24 * 60)
+    return when {
+        n.automatic -> "Automatic: tracking starts ${NightConfig.AUTO_HOURS} hours before the alarm (${formatTime(autoStart / 60, autoStart % 60)})."
+        n.atTime && n.whenUndocked -> "Tracking starts at ${formatTime(n.hour, n.minute)} or when the band leaves the dock, whichever comes first."
+        n.atTime -> "Tracking starts at ${formatTime(n.hour, n.minute)}."
+        else -> "Tracking starts when the band leaves the dock. If it stays on the dock, it starts with the wake window."
+    } + " Never more than 12 hours before the alarm; time on the dock isn't counted."
 }
 
 private fun AlarmConfig.plusMinutes(d: Int): AlarmConfig {
@@ -216,9 +313,9 @@ private fun windowStartLabel(a: AlarmConfig): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TimeDialog(a: AlarmConfig, onDismiss: () -> Unit, onPick: (Int, Int) -> Unit) {
+private fun TimeDialog(hour: Int, minute: Int, onDismiss: () -> Unit, onPick: (Int, Int) -> Unit) {
     val is24h = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
-    val state = rememberTimePickerState(a.hour, a.minute, is24h)
+    val state = rememberTimePickerState(hour, minute, is24h)
     // The dial snaps minutes to steps of 5 when dragged; typing gives any minute.
     var typing by remember { mutableStateOf(false) }
     AlertDialog(
