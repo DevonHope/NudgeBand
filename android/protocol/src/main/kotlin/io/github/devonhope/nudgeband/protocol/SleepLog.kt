@@ -121,6 +121,9 @@ class LogAssembler {
     var finished = false
         private set
 
+    /** Packets received so far (to tell a slow download from a stalled one). */
+    val received: Int get() = packets.size
+
     /** Returns true once the END packet has arrived. */
     fun add(raw: ByteArray): Boolean = add(LogPacket.decode(raw))
 

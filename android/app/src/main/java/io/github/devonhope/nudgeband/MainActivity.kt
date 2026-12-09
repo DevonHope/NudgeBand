@@ -11,7 +11,10 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -22,10 +25,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.window.DialogProperties
+import io.github.devonhope.nudgeband.protocol.BandState
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.devonhope.nudgeband.ui.AlarmScreen
@@ -97,4 +104,48 @@ private fun NudgeApp(vm: BandViewModel) {
             Tab.TEST -> DebugScreen(vm, modifier)
         }
     }
+    StopAlarmPopup(vm)
+}
+
+/**
+ * While the alarm is in its wake window or ringing, every tab shows "Stop alarm". It keeps
+ * sending Dismiss (connecting first if needed) until the band confirms.
+ */
+@Composable
+private fun StopAlarmPopup(vm: BandViewModel) {
+    val connection by vm.connection.collectAsStateWithLifecycle()
+    val status by connection.status.collectAsStateWithLifecycle()
+    val link by connection.link.collectAsStateWithLifecycle()
+    val stopped by vm.stoppedAlarm.collectAsStateWithLifecycle()
+    val stopping by vm.stopping.collectAsStateWithLifecycle()
+    var alarm by remember { mutableStateOf<Long?>(null) }
+    // Re-check on every Status change and every 10 s (the window opens by the clock too).
+    LaunchedEffect(status, link, stopped, stopping) {
+        while (true) {
+            alarm = vm.alarmToStop()
+            delay(10_000)
+        }
+    }
+    val key = alarm ?: return
+    val ringing = status?.state == BandState.WAKING || status?.state == BandState.WAITING_TO_REPEAT
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+        title = { Text(if (ringing) "Alarm is going off" else "Alarm") },
+        text = {
+            Text(
+                when {
+                    stopping -> "Stopping the alarm… keep the phone near the band."
+                    ringing -> "Tap Stop alarm to stop the band buzzing."
+                    else -> "Your wake window is open. Stop alarm stops it now and skips this morning's alarm."
+                },
+            )
+        },
+        confirmButton = {
+            Button(onClick = { vm.stopAlarm(key) }, enabled = !stopping) { Text("Stop alarm") }
+        },
+        dismissButton = {
+            TextButton(onClick = { vm.hideStopPopup(key) }, enabled = !stopping) { Text("Not now") }
+        },
+    )
 }

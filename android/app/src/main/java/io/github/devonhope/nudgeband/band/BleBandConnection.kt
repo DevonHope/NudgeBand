@@ -436,8 +436,13 @@ class BleBandConnection(private val context: Context) : BandConnection {
         try {
             val result = command(ControlCommand.LogRead(fromUtc))
             if (result != ControlResult.OK) throw BandException("Band said: ${result.label}")
-            // About 2 KB a night; even at the smallest MTU this is a few seconds.
-            withTimeout(60_000) { done.await() }
+            // Up to 7 nights (about 14 KB): seconds at MTU 247, a minute or more at MTU 23. Wait as
+            // long as packets keep coming; give up after 15 s with none.
+            var seen = -1
+            while (withTimeoutOrNull(15_000) { done.await() } == null) {
+                if (asm.received == seen) throw BandException("Log download stalled. Tap Sync again.")
+                seen = asm.received
+            }
             return asm.result()
         } finally {
             assembler = null

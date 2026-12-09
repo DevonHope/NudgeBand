@@ -115,7 +115,11 @@ app syncs them: **the band's alarm wins**, except when the user saved a new alar
 hasn't reached the band yet (saved while disconnected, or the write failed), or when Status bit 5
 is clear (the band has only its default, e.g. after an erase): then the app writes its copy.
 
-Dismiss: the `DISMISS` command from the app always works. Dismissing on the band itself is TBD
+Dismiss: the `DISMISS` command from the app always works. While the alarm is in its window or
+ringing (Status state 2, 3 or 4, or by the saved alarm's schedule before the band has connected),
+the app shows a "Stop alarm" popup on every tab; it connects if needed and repeats `DISMISS` until
+Status leaves those states (up to 3 minutes). Dismissing in the window skips that morning's alarm
+(fw 0.10+). Dismissing on the band itself is TBD
 (tap in the pauses between buzzes, or sustained movement): double-tap detection needs a 400 Hz+
 sample rate, the band samples at 12.5 Hz, and the motor's shaking looks like taps.
 

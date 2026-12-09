@@ -11,6 +11,7 @@ import io.github.devonhope.nudgeband.band.LinkState
 import io.github.devonhope.nudgeband.band.SimulatedBandConnection
 import io.github.devonhope.nudgeband.data.SleepStore
 import io.github.devonhope.nudgeband.protocol.AlarmConfig
+import io.github.devonhope.nudgeband.protocol.AlarmStop
 import io.github.devonhope.nudgeband.protocol.AlarmSyncAction
 import io.github.devonhope.nudgeband.protocol.decideAlarmSync
 import io.github.devonhope.nudgeband.protocol.ControlCommand
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.TimeZone
 
 class BandViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("nudgeband", Context.MODE_PRIVATE)
@@ -316,6 +318,77 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     fun identify() = command(ControlCommand.Identify, "Band LED blinking")
     fun dismiss() = command(ControlCommand.Dismiss, "Alarm dismissed")
 
+    // ---- "Stop alarm" popup ----
+
+    private val _stoppedAlarm = MutableStateFlow(prefs.getLong(KEY_STOPPED_ALARM, 0L))
+    /** The alarm (UTC) the user already stopped or waved away; no popup for it again. */
+    val stoppedAlarm: StateFlow<Long> = _stoppedAlarm
+    private val _stopping = MutableStateFlow(false)
+    /** True while the app is trying to stop the alarm. */
+    val stopping: StateFlow<Boolean> = _stopping
+    private var stopJob: Job? = null
+
+    /** The alarm the popup is for right now (UTC), or null for no popup. */
+    fun alarmToStop(nowMs: Long = System.currentTimeMillis()): Long? {
+        val c = _connection.value
+        val status = if (c.link.value is LinkState.Connected) c.status.value else null
+        val offset = TimeZone.getDefault().getOffset(nowMs) / 60_000
+        val key = AlarmStop.alarmKey(status, c.alarm.value ?: _savedAlarm.value, nowMs / 1000, offset)
+        return key?.takeIf { it != _stoppedAlarm.value || _stopping.value }
+    }
+
+    /** "Not now": hide the popup for this alarm (the band keeps going). */
+    fun hideStopPopup(alarmUtc: Long) {
+        prefs.edit().putLong(KEY_STOPPED_ALARM, alarmUtc).apply()
+        _stoppedAlarm.value = alarmUtc
+    }
+
+    /**
+     * "Stop alarm": send Dismiss until the band confirms it stopped (Status leaves the window /
+     * ringing states), connecting first if needed. Keeps trying for [STOP_TRY_MS].
+     */
+    fun stopAlarm(alarmUtc: Long) {
+        if (stopJob?.isActive == true) return
+        stopJob = viewModelScope.launch {
+            _stopping.value = true
+            stopAutoReconnect() // this loop does its own, faster, connects
+            val until = System.currentTimeMillis() + STOP_TRY_MS
+            var stopped = false
+            var tries = 0
+            try {
+                while (isActive && System.currentTimeMillis() < until) {
+                    val c = _connection.value
+                    if (c.link.value !is LinkState.Connected) {
+                        val address = savedBandAddress
+                        if (c.isSimulated || address == null) break
+                        runCatching { connectAndSync(FoundBand(savedBandName ?: "NudgeBand", address, 0)) }
+                            .onFailure { Log.w(TAG, "stop alarm: connect failed: ${it.message}") }
+                        if (_connection.value.link.value !is LinkState.Connected) { delay(1_000); continue }
+                    }
+                    tries++
+                    val result = runCatching { _connection.value.command(ControlCommand.Dismiss) }
+                        .onFailure { Log.w(TAG, "stop alarm: dismiss failed: ${it.message}") }
+                        .getOrNull()
+                    if (result == ControlResult.OK) {
+                        delay(800) // let the band's Status notification arrive
+                        val st = _connection.value.status.value
+                        if (st == null || !AlarmStop.isActive(st.state)) { stopped = true; break }
+                    }
+                    delay(1_500)
+                }
+            } finally {
+                _stopping.value = false
+                if (stopped) {
+                    hideStopPopup(alarmUtc)
+                    _message.value = "Alarm stopped"
+                } else if (isActive) {
+                    _message.value = "Couldn't stop the alarm from the phone ($tries tries). Keep the app open near the band and tap Stop again."
+                }
+                if (foreground) startAutoReconnect()
+            }
+        }
+    }
+
     private fun command(cmd: ControlCommand, ok: String) = run(ok) {
         val result = _connection.value.command(cmd)
         if (result != ControlResult.OK) throw IllegalStateException("Band said: ${result.label}")
@@ -415,5 +488,7 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_ALARM_PENDING = "alarm_changed_in_app"
         private const val KEY_NIGHT = "night"
         private const val KEY_NIGHT_PENDING = "night_changed_in_app"
+        private const val KEY_STOPPED_ALARM = "stopped_alarm_utc"
+        private const val STOP_TRY_MS = 3 * 60_000L
     }
 }
