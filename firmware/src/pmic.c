@@ -38,6 +38,8 @@ LOG_MODULE_REGISTER(pmic, LOG_LEVEL_INF);
 
 static K_MUTEX_DEFINE(pmic_lock);
 static uint8_t battery_pct = BATTERY_PCT_UNKNOWN;
+static struct battery_est est;
+static int64_t last_est_ms;
 static uint16_t battery_mv;
 static bool charging;
 static bool ls_mode_set;
@@ -108,7 +110,7 @@ bool pmic_docked(void)
 }
 
 /* One VBMON reading (VBATREG first, so the result scales right). Caller holds the lock. */
-static int read_vbmon_mv(uint16_t *mv)
+static int read_vbmon_mv(uint16_t *mv, uint16_t *vbreg_mv)
 {
 	uint8_t vbreg = 0x78, vbmon = 0;
 	int err;
@@ -120,7 +122,8 @@ static int read_vbmon_mv(uint16_t *mv)
 		err = rd(REG_VBMON, &vbmon);
 	}
 	if (!err) {
-		*mv = battery_vbmon_to_mv(vbmon, battery_vbreg_to_mv(vbreg));
+		*vbreg_mv = battery_vbreg_to_mv(vbreg);
+		*mv = battery_vbmon_to_mv(vbmon, *vbreg_mv);
 		LOG_INF("battery: VBMON 0x%02x, VBATREG reg 0x%02x -> %u mV", vbmon, vbreg, *mv);
 	}
 	return err;
@@ -132,7 +135,7 @@ int pmic_update(void)
 	bool docked = pmic_docked();
 	bool have_reading = battery_pct != BATTERY_PCT_UNKNOWN;
 	enum battery_action action;
-	uint16_t mv = 0;
+	uint16_t mv = 0, vbreg_mv = 4200;
 	bool cd;
 	int err;
 
@@ -159,7 +162,7 @@ int pmic_update(void)
 	action = battery_plan(docked, err ? -1 : (int)STATUS_STAT(st), have_reading);
 	if (!err && action == BATTERY_READ_VBMON) {
 		for (int i = 0; i < 3; i++) {
-			err = read_vbmon_mv(&mv);
+			err = read_vbmon_mv(&mv, &vbreg_mv);
 			if (!err && mv) {
 				break;
 			}
@@ -173,11 +176,19 @@ int pmic_update(void)
 		LOG_WRN("battery read failed (%d), level %s", err,
 			have_reading ? "kept" : "still unknown");
 	} else if (action == BATTERY_FULL) {
-		battery_pct = 100;
+		battery_pct = battery_est_full(&est);
+		last_est_ms = k_uptime_get();
 	} else if (action == BATTERY_READ_VBMON && mv) {
+		/* The reading is the middle of a 2 %-of-VBATREG step: the cell is within +-1 %. */
+		uint16_t half = vbreg_mv / 100u;
+		int64_t now = k_uptime_get();
+		uint32_t dt_s = last_est_ms ? (uint32_t)((now - last_est_ms) / 1000) : 0;
+
 		battery_mv = mv;
-		battery_pct = battery_mv_to_pct(mv);
-		LOG_INF("battery: %u %%%s", battery_pct, docked ? " (on the dock, rough)" : "");
+		battery_pct = battery_est_update(&est, battery_mv_to_pct(mv > half ? mv - half : 0),
+						 battery_mv_to_pct(mv + half), charging, dt_s);
+		last_est_ms = now;
+		LOG_INF("battery: %u %% (%u mV step%s)", battery_pct, mv, charging ? ", charging" : "");
 	}
 	k_mutex_unlock(&pmic_lock);
 	return err;

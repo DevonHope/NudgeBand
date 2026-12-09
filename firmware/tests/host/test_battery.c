@@ -45,6 +45,45 @@ void test_battery(void)
 	CHECK(battery_plan(true, 2, true) == BATTERY_FULL);
 	CHECK(battery_plan(true, 1, false) == BATTERY_READ_VBMON);
 	CHECK(battery_plan(true, 0, false) == BATTERY_READ_VBMON);
-	CHECK(battery_plan(true, 1, true) == BATTERY_KEEP);
+	CHECK(battery_plan(true, 1, true) == BATTERY_READ_VBMON); /* track the charge */
+	CHECK(battery_plan(true, 0, true) == BATTERY_READ_VBMON);
 	CHECK(battery_plan(true, -1, true) == BATTERY_KEEP);
+	CHECK(battery_plan(true, -1, false) == BATTERY_READ_VBMON);
+
+	/* Smooth estimate: first reading = middle of its range. */
+	struct battery_est e = {0};
+
+	CHECK(battery_est_update(&e, 8, 18, false, 0) == 13);
+
+	/* Charging 30 mA into 60 mAh = 50 %/h: about 0.4 % per 30 s reading, never a 10 % jump,
+	 * even as VBMON steps through 18, 36, 56 % ranges. */
+	uint8_t last = 13, biggest_step = 0;
+
+	for (int i = 1; i <= 240; i++) { /* 2 h of 30 s readings */
+		uint8_t lo = i < 40 ? 8 : (i < 100 ? 18 : (i < 160 ? 36 : 56));
+		uint8_t hi = i < 40 ? 18 : (i < 100 ? 36 : (i < 160 ? 56 : 99));
+		uint8_t p = battery_est_update(&e, lo, hi, true, 30);
+
+		CHECK(p >= last); /* never down while charging */
+		if (p - last > biggest_step) {
+			biggest_step = (uint8_t)(p - last);
+		}
+		last = p;
+	}
+	CHECK(biggest_step <= 2);
+	CHECK(last > 60 && last <= 99); /* 100 % only from the charger's done flag */
+	CHECK(battery_est_full(&e) == 100);
+
+	/* Off the dock: reading range 80-92: comes down 1 % per reading, never up. */
+	uint8_t q = 100;
+
+	for (int i = 0; i < 20; i++) {
+		uint8_t p = battery_est_update(&e, 80, 92, false, 30);
+
+		CHECK(p <= q && q - p <= 1);
+		q = p;
+	}
+	CHECK(q == 92);
+	/* On battery a higher reading (jitter) doesn't push it up. */
+	CHECK(battery_est_update(&e, 95, 99, false, 30) == 92);
 }

@@ -124,7 +124,7 @@ sample rate, the band samples at 12.5 Hz, and the motor's shaking looks like tap
 | --- | --- | --- | --- |
 | 0 | u8 | version | 1 |
 | 1 | u8 | state | 0 idle, 1 tracking, 2 in wake window, 3 waking (buzzing), 4 waiting to repeat |
-| 2 | u8 | battery percent | 0 to 100, estimated from the BQ25125 VBMON battery-voltage reading (no fuel gauge); 0xFF = not read yet (the app shows "not measured yet"). Read on battery every 2 min; a band that boots on the dock takes one rough reading there (a little high while charging); charge done = 100 |
+| 2 | u8 | battery percent | 0 to 100, estimated from the BQ25125 VBMON battery-voltage reading (no fuel gauge); 0xFF = not read yet (the app shows "not measured yet"). Measured every 30 s, on the dock too. One VBMON step is about 84 mV (10-18 % of charge), so the band shows a smoothed estimate: while charging it adds charge put in (30 mA into 60 mAh, tapering near full), and each reading nudges it at most 1 %; it never drops while charging or rises on battery. 100 only when the charger says done |
 | 3 | u8 | flags | bit 0 docked, bit 1 charging, bit 2 time set, bit 3 alarm armed, bit 4 log has data, bit 5 alarm saved (set by the app and kept in flash, not the default; fw 0.7+) |
 | 4 | u32 | next alarm UTC | 0 if none; the end of the next wake window |
 | 8 | u8 | firmware major | |
