@@ -44,6 +44,11 @@ object TimeSyncScan {
     @Volatile
     var appConnected = false
 
+    /** The app is on screen: it connects (and sets the time) itself, so the background sync
+     *  must not race it for the band's one connection. */
+    @Volatile
+    var appInForeground = false
+
     private fun pendingIntent(context: Context): PendingIntent {
         val intent = Intent(context, TimeSyncReceiver::class.java).setPackage(context.packageName)
         // Mutable: the system adds the scan results to it.

@@ -140,15 +140,20 @@ class BleBandConnection(private val context: Context) : BandConnection {
         // may not know the band's address type (random) and sends its requests where the band never
         // hears them ("Band did not answer", 2026-12-09). A scan result carries the right type, and
         // tells us whether the band is advertising at all.
-        val device: BluetoothDevice = findOnAir(band.address)
+        var device: BluetoothDevice = findOnAir(band.address)
             ?: fail("Couldn't find ${band.name}. Is it nearby and awake? Taking it off the dock and back on wakes it.")
         var clearedBond = false
         var attempt = 0
         while (true) {
             attempt++
             try {
-                connectOnce(device)
-                setUp()
+                // One attempt may not hang: a stuck step used to keep "Connecting..." up for 50 s+
+                // (v0.9.0-beta.1 test, 2026-12-09). Fail it and start a fresh attempt instead.
+                val limit = if (device.bondState == BluetoothDevice.BOND_BONDED) ATTEMPT_TIMEOUT_MS else PAIRING_ATTEMPT_TIMEOUT_MS
+                withTimeout(limit) {
+                    connectOnce(device)
+                    setUp()
+                }
                 _link.value = LinkState.Connected(band.name, band.address)
                 return
             } catch (e: Exception) {
@@ -172,8 +177,12 @@ class BleBandConnection(private val context: Context) : BandConnection {
                     attempt < MAX_ATTEMPTS && (
                         status in RETRY_STATUSES || e is TimeoutCancellationException ||
                             ((e as? GattStatusException)?.linkLost == true && status in LINK_RETRY_STATUSES)
-                        ) ->
+                        ) -> {
                         delay(800L * attempt)
+                        // Look again before retrying: the band may have restarted advertising (a
+                        // link from a killed app can linger), and a fresh result has the right address type.
+                        findOnAir(band.address, timeoutMs = 6_000)?.let { device = it }
+                    }
                     else -> fail(
                         when {
                             e is TimeoutCancellationException -> "Band did not answer"
@@ -222,7 +231,7 @@ class BleBandConnection(private val context: Context) : BandConnection {
         try {
             gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
                 ?: throw BandException("Bluetooth refused to connect")
-            withTimeout(20_000) { connected.await() }
+            withTimeout(CONNECT_TIMEOUT_MS) { connected.await() }
         } finally {
             connectWait = null
         }
@@ -243,7 +252,7 @@ class BleBandConnection(private val context: Context) : BandConnection {
             servicesWait = services
             try {
                 if (!g.discoverServices()) throw BandException("Bluetooth refused to look up services")
-                withTimeout(15_000) { services.await() }
+                withTimeout(8_000) { services.await() }
                 Log.i(TAG, "services found")
                 return
             } catch (e: NotNudgeBandException) {
@@ -597,7 +606,13 @@ class BleBandConnection(private val context: Context) : BandConnection {
         const val DISCOVERY_ATTEMPTS = 3
         /** How long to wait for the real discovery after an early empty answer. */
         const val LATE_DISCOVERY_MS = 5_000L
-        const val MAX_ATTEMPTS = 3
+        const val MAX_ATTEMPTS = 4
+        /** A direct connect to a band seen on air a moment ago takes well under a second. */
+        const val CONNECT_TIMEOUT_MS = 10_000L
+        /** Whole attempt (connect, discovery, setup), not counting a first pairing. */
+        const val ATTEMPT_TIMEOUT_MS = 30_000L
+        /** First pairing waits for the user to accept Android's prompt. */
+        const val PAIRING_ATTEMPT_TIMEOUT_MS = 90_000L
         /** 133 generic GATT error, 0x08 supervision timeout, 0x3E connection failed to be established,
          *  0x22 LMP response timeout; 0x05 / 0x0F / 137 an operation beat the link's encryption. */
         val RETRY_STATUSES = setOf(133, 0x08, 0x3E, 0x22, 0x05, 0x0F, 137)

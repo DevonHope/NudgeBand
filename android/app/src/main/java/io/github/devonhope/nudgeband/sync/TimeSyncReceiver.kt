@@ -26,7 +26,8 @@ class TimeSyncReceiver : BroadcastReceiver() {
         val result = results.firstOrNull {
             Advertising.wantsTimeSync(it.scanRecord?.getManufacturerSpecificData(Advertising.COMPANY_ID))
         } ?: return
-        if (TimeSyncScan.appConnected) return // the open app already set the time on connect
+        // The open app sets the time itself on connect; don't race it for the band's one link.
+        if (TimeSyncScan.appConnected || TimeSyncScan.appInForeground) return
         if (!TimeSyncScan.claimAttempt(context)) return
         Log.i("NudgeBand", "band asked for the time: syncing in the background")
         val pending = goAsync()
