@@ -73,9 +73,18 @@ jobs:
           cmake --version
       - name: Build
         run: west build -b nudgeband/nrf54l10/cpuapp nudgeband/firmware -d build
+      # Kconfig silently drops options whose menu isn't visible: check the ones that matter landed.
+      - name: Check key Kconfig options
+        run: |
+          set -e
+          for opt in "CONFIG_BT_CTLR_ASSERT_OVERHEAD_START is not set" "CONFIG_NRF_RRAM_WRITE_BUFFER_SIZE=1"; do
+            grep -qx "# $opt" build/zephyr/.config || grep -qx "$opt" build/zephyr/.config || { echo "missing: $opt"; exit 1; }
+          done
+          if grep -q "Actual EVENT_OVERHEAD_START_US" build/zephyr/zephyr.elf; then echo "overhead assert still built in"; exit 1; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: nudgeband-firmware
           path: |
             build/zephyr/zephyr.hex
             build/zephyr/zephyr.elf
+            build/zephyr/.config
