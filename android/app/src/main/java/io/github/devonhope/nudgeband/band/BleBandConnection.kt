@@ -211,14 +211,14 @@ class BleBandConnection(private val context: Context) : BandConnection {
         }
         Log.i(TAG, "connected, bond state ${device.bondState}")
         ensureBonded(device)
-        Log.i(TAG, "bonded; refreshing GATT cache and discovering services")
+        Log.i(TAG, "bonded; discovering services")
         val g = gatt ?: throw BandException("Not connected")
-        // The band's services change between firmware versions; don't trust Android's cache.
-        refreshCache(g)
-        // refresh() works in the background: a discovery right after it can come back empty
-        // ("This device is not a NudgeBand", 2026-12-09). Wait, and look again before giving up.
+        // Use Android's cache first: the band announces a changed table itself (Service Changed).
+        // Clearing the cache on every connect broke every connect after the first one in a band
+        // boot ("This device is not a NudgeBand", 2026-12-09: the bonded band, with GATT caching,
+        // and a forced rediscovery disagreed). Only clear it if the service is missing.
         for (attempt in 1..DISCOVERY_ATTEMPTS) {
-            delay(if (attempt == 1) 600L else 1_000L * attempt)
+            delay(if (attempt == 1) 300L else 1_000L * attempt)
             val services = CompletableDeferred<Unit>()
             servicesWait = services
             try {
@@ -227,8 +227,9 @@ class BleBandConnection(private val context: Context) : BandConnection {
                 Log.i(TAG, "services found")
                 return
             } catch (e: NotNudgeBandException) {
-                Log.w(TAG, "discovery $attempt: no NudgeBand service yet (${g.services.size} services)")
+                Log.w(TAG, "discovery $attempt: no NudgeBand service (${g.services.size} services); clearing the cache")
                 if (attempt == DISCOVERY_ATTEMPTS) throw BandException("This device is not a NudgeBand")
+                refreshCache(g)
             } finally {
                 servicesWait = null
             }

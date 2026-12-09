@@ -31,8 +31,8 @@ tested now.
 - All NudgeBand characteristics except Status need an **encrypted** link for writes.
 - The band keeps one bond. A new phone, or a phone that lost its keys, can pair again without
   clearing it first (fw 0.8: the new pairing replaces the stored bond).
-- The app waits for pairing to finish before its first write (one Android prompt), clears
-  Android's cached service table on each connect (the table changes between firmware versions),
+- The app waits for pairing to finish before its first write (one Android prompt), uses
+  Android's cached service table (the band sends Service Changed when it changes) and clears it only if the NudgeBand service is missing,
   and if the phone's bond is stale (band erased or reflashed) it removes it and pairs again once.
   It retries a connect that fails with GATT error 133 up to 3 times. It only treats the phone's
   bond as stale when the band drops the link for a key problem (0x05, 0x06, 0x3D), never because
