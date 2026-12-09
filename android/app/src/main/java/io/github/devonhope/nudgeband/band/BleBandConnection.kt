@@ -72,6 +72,8 @@ class BleBandConnection(private val context: Context) : BandConnection {
 
     private var gatt: BluetoothGatt? = null
     private val opLock = Mutex()
+    /** One connect at a time (auto-reconnect and a tap on Reconnect can race). */
+    private val connectLock = Mutex()
     private var pendingOp: CompletableDeferred<Any>? = null
     private var connectWait: CompletableDeferred<Unit>? = null
     private var servicesWait: CompletableDeferred<Unit>? = null
@@ -115,8 +117,11 @@ class BleBandConnection(private val context: Context) : BandConnection {
 
     // ---- Connection ----
 
-    override suspend fun connect(band: FoundBand) {
+    override suspend fun connect(band: FoundBand) = connectLock.withLock { connectLocked(band) }
+
+    private suspend fun connectLocked(band: FoundBand) {
         stopScan()
+        closeGatt() // never leave an old client registered (phone log 2026-12-09: 8 leaked clients)
         if (adapter?.isEnabled != true) fail("Bluetooth is off")
         _link.value = LinkState.Connecting(band.name)
         // Find the band on air first. Connecting blind to a saved address can wait forever: Android
@@ -217,6 +222,9 @@ class BleBandConnection(private val context: Context) : BandConnection {
         // Clearing the cache on every connect broke every connect after the first one in a band
         // boot ("This device is not a NudgeBand", 2026-12-09: the bonded band, with GATT caching,
         // and a forced rediscovery disagreed). Only clear it if the service is missing.
+        // Android can answer discoverServices() at once with an empty table ("No server cache
+        // available", phone log 2026-12-09) and finish the real lookup ~2 s later. So an empty
+        // answer is not the end: keep waiting for the real one before trying again.
         for (attempt in 1..DISCOVERY_ATTEMPTS) {
             delay(if (attempt == 1) 300L else 1_000L * attempt)
             val services = CompletableDeferred<Unit>()
@@ -227,13 +235,30 @@ class BleBandConnection(private val context: Context) : BandConnection {
                 Log.i(TAG, "services found")
                 return
             } catch (e: NotNudgeBandException) {
-                Log.w(TAG, "discovery $attempt: no NudgeBand service (${g.services.size} services); clearing the cache")
+                Log.w(TAG, "discovery $attempt: no NudgeBand service yet (${g.services.size} services); waiting")
+                if (waitForLateServices(g)) return
                 if (attempt == DISCOVERY_ATTEMPTS) throw BandException("This device is not a NudgeBand")
+                Log.w(TAG, "still no NudgeBand service; clearing the cache")
                 refreshCache(g)
             } finally {
                 servicesWait = null
             }
         }
+    }
+
+    /** After an early empty answer, Android often finishes the real discovery a moment later. */
+    private suspend fun waitForLateServices(g: BluetoothGatt): Boolean {
+        val late = CompletableDeferred<Unit>()
+        servicesWait = late
+        val ok = withTimeoutOrNull(LATE_DISCOVERY_MS) {
+            try {
+                late.await()
+                true
+            } catch (e: NotNudgeBandException) {
+                false
+            }
+        } == true
+        return ok || g.getService(NudgeUuids.SERVICE) != null
     }
 
     /**
@@ -482,6 +507,11 @@ class BleBandConnection(private val context: Context) : BandConnection {
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             Log.i(TAG, "connection state $newState, status $status")
+            if (g !== gatt && !(gatt == null && connectWait != null)) {
+                // A client from an earlier attempt: close it so Android doesn't keep it registered.
+                runCatching { g.close() }
+                return
+            }
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                 connectWait?.complete(Unit)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
@@ -497,6 +527,8 @@ class BleBandConnection(private val context: Context) : BandConnection {
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            Log.i(TAG, "services discovered: status $status, ${g.services.size} services")
+            if (g !== gatt) return
             if (status == BluetoothGatt.GATT_SUCCESS && g.getService(NudgeUuids.SERVICE) != null) {
                 servicesWait?.complete(Unit)
             } else if (status != BluetoothGatt.GATT_SUCCESS) {
@@ -544,6 +576,8 @@ class BleBandConnection(private val context: Context) : BandConnection {
     private companion object {
         const val TAG = "NudgeBand"
         const val DISCOVERY_ATTEMPTS = 3
+        /** How long to wait for the real discovery after an early empty answer. */
+        const val LATE_DISCOVERY_MS = 5_000L
         const val MAX_ATTEMPTS = 3
         /** 133 generic GATT error, 0x08 supervision timeout, 0x3E connection failed to be established,
          *  0x22 LMP response timeout; 0x05 / 0x0F / 137 an operation beat the link's encryption. */

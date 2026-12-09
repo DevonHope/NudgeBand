@@ -31,6 +31,12 @@ android {
     }
 
     buildTypes {
+        // Test builds install beside the signed release (own app id and name), so a PR's APK can
+        // be tried without uninstalling the release. They don't share its pairing or settings.
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             isMinifyEnabled = false
             if (keystore != null) signingConfig = signingConfigs.getByName("release")

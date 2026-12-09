@@ -58,6 +58,11 @@ class AppUpdater(private val context: Context) {
 
     suspend fun check(quiet: Boolean = false) {
         if (_state.value is State.Downloading) return
+        // A test build has its own app id: a release APK can't update it in place.
+        if (BuildConfig.DEBUG) {
+            if (!quiet) _state.value = State.Failed("Updates are off in test builds. Install the release from GitHub.")
+            return
+        }
         _state.value = State.Checking
         _state.value = try {
             val releases = withContext(Dispatchers.IO) { fetchReleases() }
