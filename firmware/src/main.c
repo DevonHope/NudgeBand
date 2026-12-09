@@ -471,19 +471,46 @@ static struct movestop mstop;
 static void move_stop_batch(const struct accel_sample *s, int n, bool motor_on)
 {
 	static bool motor_was_on;
+	static bool ringing_was;
 	bool stop = false;
 	/* A batch that straddles the motor stopping still holds some of its shaking: skip it too. */
 	bool shaky = motor_on || motor_was_on;
 
 	motor_was_on = motor_on;
 	k_mutex_lock(&lock, K_FOREVER);
-	if ((state == NB_STATE_WAKING || state == NB_STATE_WAIT_REPEAT) && night_cfg.move_stop_s) {
+	bool ringing = state == NB_STATE_WAKING || state == NB_STATE_WAIT_REPEAT;
+
+	if (ringing && !ringing_was) {
+		if (night_cfg.move_stop_s) {
+			LOG_INF("move to stop: on, need %u s of movement (motor-off time only)",
+				night_cfg.move_stop_s);
+		} else {
+			LOG_INF("move to stop: off");
+		}
+	}
+	ringing_was = ringing;
+	if (ringing && night_cfg.move_stop_s) {
 		if (shaky) {
 			movestop_skip(&mstop);
-		} else if (movestop_feed(&mstop, s, (uint32_t)n, night_cfg.move_stop_s)) {
-			LOG_INF("move to stop: moved %u s, alarm stopped", night_cfg.move_stop_s);
-			dismiss_locked(1);
-			stop = true;
+		} else {
+			enum movestop_event ev =
+				movestop_feed(&mstop, s, (uint32_t)n, night_cfg.move_stop_s);
+
+			if (ev != MOVESTOP_NONE) {
+				/* One line per 2 s window while ringing, for tuning the threshold. */
+				LOG_INF("move to stop: %u mg/s (need %u), %s, moving %u/%u s",
+					mstop.last_rate, MOVESTOP_MG_PER_S,
+					ev == MOVESTOP_MOVING ? "moving"
+					: ev == MOVESTOP_RESET ? "still: count reset"
+					: ev == MOVESTOP_DONE  ? "done"
+							       : "still",
+					mstop.moving_ms / 1000, night_cfg.move_stop_s);
+			}
+			if (ev == MOVESTOP_DONE) {
+				LOG_INF("move to stop: alarm stopped");
+				dismiss_locked(1);
+				stop = true;
+			}
 		}
 	} else {
 		movestop_reset(&mstop);

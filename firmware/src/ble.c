@@ -350,7 +350,8 @@ static void log_thread(void *a, void *b, void *c)
 	}
 }
 
-K_THREAD_DEFINE(log_tid, 2048, log_thread, NULL, NULL, NULL, 7, 0, 0);
+/* 3 KB: settings/ZMS reads of a night (480-byte chunk buffers) run on this stack. */
+K_THREAD_DEFINE(log_tid, 3072, log_thread, NULL, NULL, NULL, 7, 0, 0);
 
 static enum nb_cp_result log_read_start(struct bt_conn *conn, uint32_t from_utc)
 {

@@ -258,22 +258,33 @@ void test_night(void)
 /* Move to stop (src/movestop.c). */
 static struct accel_sample mbatch[25];
 
-/* 25 samples (2 s) swinging by amp mg on x. */
+/* 25 samples (2 s) swinging by amp mg on x; the swing carries on across batches. */
+static unsigned phase;
+
 static void make_batch(int16_t amp)
 {
 	for (int i = 0; i < 25; i++) {
-		mbatch[i].x = (int16_t)(i % 2 ? amp : -amp);
+		mbatch[i].x = (int16_t)(phase++ % 2 ? amp : -amp);
 		mbatch[i].y = 0;
 		mbatch[i].z = 1000;
 	}
+}
+
+static int feed_until_done(struct movestop *m, int16_t amp, int batches, uint32_t per_batch)
+{
+	for (int i = 1; i <= batches; i++) {
+		make_batch(amp);
+		if (movestop_feed(m, mbatch, per_batch, 60) == MOVESTOP_DONE) {
+			return i;
+		}
+	}
+	return 0;
 }
 
 void test_movestop(void)
 {
 	struct movestop m;
 	struct nb_night_cfg c;
-	bool stopped = false;
-	int batches;
 
 	/* Setting: 0 off, 30-180 s. */
 	nb_night_cfg_default(&c);
@@ -285,52 +296,45 @@ void test_movestop(void)
 	c.move_stop_s = 181;
 	CHECK(!nb_night_cfg_valid(&c));
 
-	/* Walking (300 mg swings every sample = ~7 g/s): stops after 60 s, not before. */
+	/* Walking (100 mg swings every sample, about 2.2 g/s): stops after 60 s, not before.
+	 * 25-sample batches: 30 windows of 25 steps = 750 steps = 60 s, reached in batch 31. */
 	movestop_reset(&m);
-	make_batch(150);
-	for (batches = 1; batches <= 40 && !stopped; batches++) {
-		stopped = movestop_feed(&m, mbatch, 25, 60);
-	}
-	CHECK(stopped);
-	CHECK(batches - 1 == 31); /* first batch has 24 steps; 60 s = 750 steps */
+	CHECK(feed_until_done(&m, 50, 40, 25) == 31);
+
+	/* Same with the app streaming motion (3-sample batches): time-based windows, same result.
+	 * (fw 0.10 first test: per-batch judging reset the count every 0.5 s.) */
+	movestop_reset(&m);
+	int b = feed_until_done(&m, 50, 400, 3);
+
+	CHECK(b >= 250 && b <= 252); /* 751 samples */
 
 	/* Still on the bed: never. */
 	movestop_reset(&m);
-	make_batch(5);
-	stopped = false;
-	for (int i = 0; i < 100; i++) {
-		stopped |= movestop_feed(&m, mbatch, 25, 60);
-	}
-	CHECK(!stopped);
+	CHECK(feed_until_done(&m, 5, 200, 25) == 0);
+
+	/* Walking through a buzz: motor-on time doesn't reset, so 40 s + buzz + 20 s stops it. */
+	movestop_reset(&m);
+	CHECK(feed_until_done(&m, 50, 20, 25) == 0); /* 38 s judged, 2 s window in progress */
+	CHECK(m.moving_ms == 38000);
+	movestop_skip(&m);                            /* the buzz: partial window dropped */
+	CHECK(m.moving_ms == 38000);
+	CHECK(feed_until_done(&m, 50, 20, 25) == 12); /* 22 s more */
 
 	/* Moving 40 s, still 4 s, moving 40 s: the break restarts the count. */
 	movestop_reset(&m);
-	stopped = false;
-	for (int i = 0; i < 20; i++) {
-		make_batch(150);
-		stopped |= movestop_feed(&m, mbatch, 25, 60);
-	}
+	CHECK(feed_until_done(&m, 50, 20, 25) == 0);
 	make_batch(0);
-	stopped |= movestop_feed(&m, mbatch, 25, 60);
-	stopped |= movestop_feed(&m, mbatch, 25, 60);
+	(void)movestop_feed(&m, mbatch, 25, 60); /* finishes the window in progress */
+	CHECK(movestop_feed(&m, mbatch, 25, 60) == MOVESTOP_STILL); /* 2 s still: forgiven */
+	CHECK(m.moving_ms == 40000);
+	CHECK(movestop_feed(&m, mbatch, 25, 60) == MOVESTOP_RESET); /* 4 s still */
 	CHECK(m.moving_ms == 0);
-	for (int i = 0; i < 20; i++) {
-		make_batch(150);
-		stopped |= movestop_feed(&m, mbatch, 25, 60);
-	}
-	CHECK(!stopped);
+	CHECK(feed_until_done(&m, 50, 20, 25) == 0);
 
-	/* One still batch (2 s, e.g. a pause) is forgiven; motor-on batches neither add nor reset. */
+	/* Target 0 = off: never done. */
 	movestop_reset(&m);
-	make_batch(150);
-	for (int i = 0; i < 10; i++) {
-		(void)movestop_feed(&m, mbatch, 25, 60);
+	make_batch(50);
+	for (int i = 0; i < 100; i++) {
+		CHECK(movestop_feed(&m, mbatch, 25, 0) != MOVESTOP_DONE);
 	}
-	uint32_t before = m.moving_ms;
-
-	make_batch(0);
-	(void)movestop_feed(&m, mbatch, 25, 60);
-	movestop_skip(&m);
-	CHECK(m.moving_ms == before);
-	CHECK(!movestop_feed(&m, mbatch, 25, 0)); /* target 0 = off */
 }

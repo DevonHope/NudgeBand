@@ -28,6 +28,17 @@ static uint16_t saved_upto;              /* epochs of cur already in flash */
 
 static struct sleeplog_night tmp; /* a night loaded for LOG_READ */
 
+/*
+ * Flash writes asked for from other threads run on the system work queue. Events and LOG_CLEAR
+ * arrive on the Bluetooth thread (Dismiss, LOG_CLEAR), whose stack is too small for a settings
+ * write (fw 0.10 device test: stack overflow in the BT RX work queue after Stop alarm).
+ */
+static bool hdr_dirty;
+static bool clear_pending;
+static uint32_t clear_start_utc;
+static void flush_fn(struct k_work *w);
+static K_WORK_DEFINE(flush_work, flush_fn);
+
 /* ---- flash ---- */
 
 static void key_hdr(char *k, uint8_t slot)
@@ -58,6 +69,7 @@ static void save_header(void)
 		LOG_WRN("night header not saved");
 	}
 	slot_n[cur_slot] = cur.n;
+	hdr_dirty = false;
 }
 
 /* Writes the chunks holding epochs saved_upto ... n-1 (the last one may be partial). */
@@ -208,9 +220,10 @@ void sleeplog_store_event(uint32_t utc, uint8_t code, uint8_t arg)
 	k_mutex_lock(&store_lock, K_FOREVER);
 	if (open) {
 		sleeplog_add_event(&cur, utc, code, arg);
-		save_header();
+		hdr_dirty = true; /* written by flush_fn: this may be the Bluetooth thread */
 	}
 	k_mutex_unlock(&store_lock);
+	k_work_submit(&flush_work);
 }
 
 void sleeplog_store_end(void)
@@ -245,6 +258,14 @@ uint16_t sleeplog_store_epochs(void)
 void sleeplog_store_clear(uint32_t start_utc)
 {
 	k_mutex_lock(&store_lock, K_FOREVER);
+	clear_pending = true; /* done by flush_fn, off the Bluetooth thread */
+	clear_start_utc = start_utc;
+	k_mutex_unlock(&store_lock);
+	k_work_submit(&flush_work);
+}
+
+static void do_clear_locked(uint32_t start_utc)
+{
 	for (uint8_t s = 0; s < SLEEPLOG_NIGHTS; s++) {
 		delete_slot(s);
 	}
@@ -253,8 +274,21 @@ void sleeplog_store_clear(uint32_t start_utc)
 		saved_upto = 0;
 		save_header();
 	}
-	k_mutex_unlock(&store_lock);
 	LOG_INF("sleep log cleared");
+}
+
+static void flush_fn(struct k_work *w)
+{
+	ARG_UNUSED(w);
+	k_mutex_lock(&store_lock, K_FOREVER);
+	if (clear_pending) {
+		clear_pending = false;
+		do_clear_locked(clear_start_utc);
+	}
+	if (open && hdr_dirty) {
+		save_header();
+	}
+	k_mutex_unlock(&store_lock);
 }
 
 static bool night_wanted(const struct sleeplog_night *n, uint32_t from_utc)
