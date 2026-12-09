@@ -1,0 +1,76 @@
+# Release: push a tag like v0.6.0 (or v0.6.0-beta.1 for a pre-release) and this builds the band
+# firmware and the Android app from that tag and publishes them as a GitHub release.
+#   git tag v0.6.0-beta.1 && git push origin v0.6.0-beta.1
+# A tag with a "-" (beta, rc) is marked as a pre-release.
+# The APK is a debug build (signed with the build machine's throwaway debug key): fine for
+# testing, but Android won't update it in place from a differently signed build.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  firmware:
+    uses: ./.github/workflows/firmware.yml
+    permissions:
+      contents: read
+
+  android:
+    uses: ./.github/workflows/android.yml
+    permissions:
+      contents: read
+
+  publish:
+    name: Publish the release
+    needs: [firmware, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and upload its files
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: nudgeband-firmware
+          path: fw
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: nudgeband-debug-apk
+          path: apk
+      - name: Name the files and write checksums
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir out
+          cp fw/zephyr.hex "out/nudgeband-firmware-${TAG}.hex"
+          cp fw/zephyr.elf "out/nudgeband-firmware-${TAG}.elf"
+          apk=$(find apk -name '*.apk' | head -n 1)
+          cp "$apk" "out/nudgeband-app-${TAG}-debug.apk"
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          ls -l out
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          pre=()
+          case "$TAG" in *-*) pre=(--prerelease) ;; esac
+          cat > notes.md <<NOTES
+          NudgeBand ${TAG}, built by GitHub Actions from this tag.
+
+          - \`nudgeband-firmware-${TAG}.hex\`: band firmware (nRF54L10, band rev C). Flash through the dock, e.g. \`probe-rs download --chip nRF54L10 --binary-format hex nudgeband-firmware-${TAG}.hex\`.
+          - \`nudgeband-firmware-${TAG}.elf\`: same build with symbols, for RTT logs and debugging.
+          - \`nudgeband-app-${TAG}-debug.apk\`: Android app (debug build). Uninstall an older copy first if Android refuses to update it.
+          - \`SHA256SUMS.txt\`: checksums.
+          NOTES
+          gh release create "$TAG" out/* --repo "$REPO" --verify-tag --title "NudgeBand ${TAG}" \
+            --notes-file notes.md --generate-notes "${pre[@]}"
