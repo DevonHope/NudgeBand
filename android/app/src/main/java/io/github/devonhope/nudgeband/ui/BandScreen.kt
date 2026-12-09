@@ -61,6 +61,7 @@ fun BandScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
     ) {
         Text("NudgeBand", style = MaterialTheme.typography.headlineMedium)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        UpdateBanner(vm)
 
         Card(Modifier.fillMaxWidth()) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -119,6 +120,7 @@ fun BandScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
         }
 
         if (useSim) SimulatorCard(vm, link is LinkState.Connected)
+        AppVersionCard(vm)
     }
 }
 

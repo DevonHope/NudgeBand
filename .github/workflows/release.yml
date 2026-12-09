@@ -2,8 +2,9 @@
 # firmware and the Android app from that tag and publishes them as a GitHub release.
 #   git tag v0.6.0-beta.1 && git push origin v0.6.0-beta.1
 # A tag with a "-" (beta, rc) is marked as a pre-release.
-# The APK is a debug build (signed with the build machine's throwaway debug key): fine for
-# testing, but Android won't update it in place from a differently signed build.
+# The APK is signed with the project's release key from the repo secrets SIGNING_KEY, KEY_ALIAS,
+# KEYSTORE_PASSWORD and KEY_PASSWORD (see docs/releases.md), so the app's in-app updater can
+# install each release over the last. Without those secrets it falls back to a debug APK.
 name: Release
 
 on:
@@ -19,14 +20,19 @@ concurrency:
 
 jobs:
   firmware:
-    uses: ./.github/workflows/firmware.yml
+    uses: ./.github/workflows/firmware.yml # zizmor: ignore[self-repository]
     permissions:
       contents: read
 
   android:
-    uses: ./.github/workflows/android.yml
+    uses: ./.github/workflows/android.yml # zizmor: ignore[self-repository]
     permissions:
       contents: read
+    secrets:
+      SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
 
   publish:
     name: Publish the release
@@ -42,7 +48,12 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: nudgeband-debug-apk
-          path: apk
+          path: apk-debug
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true # missing when the signing secrets aren't set up
+        with:
+          name: nudgeband-release-apk
+          path: apk-release
       - name: Name the files and write checksums
         env:
           TAG: ${{ github.ref_name }}
@@ -51,8 +62,14 @@ jobs:
           mkdir out
           cp fw/zephyr.hex "out/nudgeband-firmware-${TAG}.hex"
           cp fw/zephyr.elf "out/nudgeband-firmware-${TAG}.elf"
-          apk=$(find apk -name '*.apk' | head -n 1)
-          cp "$apk" "out/nudgeband-app-${TAG}-debug.apk"
+          # The in-app updater takes the first .apk: attach only one, signed if possible.
+          apk=$(find apk-release -name '*.apk' 2>/dev/null | head -n 1 || true)
+          if [ -n "$apk" ]; then
+            cp "$apk" "out/nudgeband-app-${TAG}.apk"
+          else
+            apk=$(find apk-debug -name '*.apk' | head -n 1)
+            cp "$apk" "out/nudgeband-app-${TAG}-debug.apk"
+          fi
           (cd out && sha256sum * > SHA256SUMS.txt)
           ls -l out
       - name: Create the release
@@ -69,7 +86,7 @@ jobs:
 
           - \`nudgeband-firmware-${TAG}.hex\`: band firmware (nRF54L10, band rev C). Flash through the dock, e.g. \`probe-rs download --chip nRF54L10 --binary-format hex nudgeband-firmware-${TAG}.hex\`.
           - \`nudgeband-firmware-${TAG}.elf\`: same build with symbols, for RTT logs and debugging.
-          - \`nudgeband-app-${TAG}-debug.apk\`: Android app (debug build). Uninstall an older copy first if Android refuses to update it.
+          - \`nudgeband-app-${TAG}*.apk\`: Android app. The app checks this page and offers updates itself (Band tab).
           - \`SHA256SUMS.txt\`: checksums.
           NOTES
           gh release create "$TAG" out/* --repo "$REPO" --verify-tag --title "NudgeBand ${TAG}" \

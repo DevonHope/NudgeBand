@@ -13,6 +13,8 @@ import io.github.devonhope.nudgeband.protocol.AlarmConfig
 import io.github.devonhope.nudgeband.protocol.ControlCommand
 import io.github.devonhope.nudgeband.protocol.ControlResult
 import io.github.devonhope.nudgeband.protocol.SleepLog
+import io.github.devonhope.nudgeband.update.AppUpdater
+import io.github.devonhope.nudgeband.update.ReleaseInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,8 +47,20 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     val savedBandName: String? get() = prefs.getString(KEY_NAME, null)
     val savedBandAddress: String? get() = prefs.getString(KEY_ADDRESS, null)
 
+    /** App updates from the project's GitHub releases. */
+    val updater = AppUpdater(app)
+
     init {
         viewModelScope.launch { _history.value = withContext(Dispatchers.IO) { store.load() } }
+        viewModelScope.launch { updater.autoCheck() }
+    }
+
+    fun checkForUpdates() {
+        viewModelScope.launch { updater.check() }
+    }
+
+    fun downloadUpdate(release: ReleaseInfo) {
+        viewModelScope.launch { updater.download(release) }
     }
 
     fun setUseSimulator(on: Boolean) {
