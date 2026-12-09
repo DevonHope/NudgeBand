@@ -195,6 +195,33 @@ fun AlarmScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
                         onValueChange = { draft = draft.copy(buzzSeconds = it.roundToInt()) },
                         valueRange = 5f..120f,
                     )
+                    // Repeats: how long to wait before buzzing again, and how many more times.
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Buzz again if not stopped", Modifier.weight(1f))
+                        Switch(
+                            checked = draft.repeatMinutes > 0,
+                            onCheckedChange = {
+                                draft = if (it) draft.copy(repeatMinutes = 2, maxRepeats = draft.maxRepeats.coerceAtLeast(1))
+                                else draft.copy(repeatMinutes = 0)
+                            },
+                        )
+                    }
+                    if (draft.repeatMinutes > 0) {
+                        Text("Wait between buzzes: ${draft.repeatMinutes} min")
+                        Slider(
+                            value = draft.repeatMinutes.toFloat(),
+                            onValueChange = { draft = draft.copy(repeatMinutes = it.roundToInt().coerceIn(1, 30)) },
+                            valueRange = 1f..30f,
+                            steps = 28,
+                        )
+                        Text("Repeat up to ${draft.maxRepeats} " + if (draft.maxRepeats == 1) "time" else "times")
+                        Slider(
+                            value = draft.maxRepeats.toFloat(),
+                            onValueChange = { draft = draft.copy(maxRepeats = it.roundToInt().coerceIn(1, 10)) },
+                            valueRange = 1f..10f,
+                            steps = 8,
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { vm.testBuzz(draft.intensity) }, enabled = connected) { Text("Try it") }
                     }
