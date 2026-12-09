@@ -21,7 +21,10 @@
 #include "haptics.h"
 #include "motor_check.h"
 #include "led.h"
+#include "movestop.h"
+#include "night.h"
 #include "pmic.h"
+#include "sleeplog_store.h"
 #include "smartwake.h"
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
@@ -45,6 +48,13 @@ static uint8_t repeats_left;
 static enum nb_wake_reason last_wake_reason;
 static uint32_t last_wake_utc;
 
+/* Night settings (when tonight's tracking starts) and the night in progress. */
+static struct nb_night_cfg night_cfg;
+static bool night_saved;  /* night_cfg came from the app, not the defaults */
+static bool night_open;   /* tonight's tracking has started */
+static uint32_t undocked_since_utc; /* when the band left the dock; 0 on the dock or unknown */
+static uint32_t done_alarm_utc;     /* last alarm used up (woke, or dismissed in its window) */
+
 static struct smartwake sw;
 static struct activity_acc acc;
 /* Motor self-check: verdict of the last buzz (enum motor_check_result), shown in Status. */
@@ -67,23 +77,60 @@ uint32_t band_now_utc(void)
 	return utc_at_set + (uint32_t)((k_uptime_get() - uptime_at_set_ms) / 1000);
 }
 
+static uint32_t window_s_locked(void)
+{
+	return (alarm_cfg.flags & NB_ALARM_FLAG_SMARTWAKE) ? alarm_cfg.window_min * 60u : 0;
+}
+
+static void close_night_locked(void)
+{
+	if (night_open) {
+		night_open = false;
+		sleeplog_store_end();
+	}
+}
+
+/*
+ * Work out the next alarm. Tracking for its night starts later, in end_of_epoch(), at the time
+ * night_start_utc() gives. If a night is already running (the alarm was changed at night), it
+ * carries on towards the new alarm.
+ */
 static void rearm_locked(void)
 {
-	struct smartwake_cfg cfg;
 	uint32_t now = band_now_utc();
-
-	next_alarm_utc = now ? alarm_next_utc(&alarm_cfg, now, tz_offset_min) : 0;
+	next_alarm_utc = now ? alarm_next_pending_utc(&alarm_cfg, now, tz_offset_min, done_alarm_utc) : 0;
+	if (night_open && (!next_alarm_utc || next_alarm_utc > now + NIGHT_MAX_S)) {
+		close_night_locked(); /* alarm off, or no alarm tonight any more */
+	}
 	if (!next_alarm_utc) {
 		smartwake_disarm(&sw);
 		state = NB_STATE_IDLE;
 		return;
 	}
+	if (night_open) {
+		smartwake_retarget(&sw, next_alarm_utc, window_s_locked());
+		state = (now + window_s_locked() >= next_alarm_utc) ? NB_STATE_IN_WINDOW : NB_STATE_TRACKING;
+	} else {
+		smartwake_disarm(&sw);
+		state = NB_STATE_WAIT_NIGHT;
+	}
+	LOG_INF("next alarm at %u (UTC), window %u min", next_alarm_utc, window_s_locked() / 60);
+}
+
+/* Tonight's tracking starts: fresh smart-wake history and a new night in the sleep log. */
+static void open_night_locked(uint32_t now, enum night_reason why)
+{
+	struct smartwake_cfg cfg;
+
 	smartwake_default_cfg(&cfg);
 	cfg.epoch_s = EPOCH_S;
-	cfg.window_s = (alarm_cfg.flags & NB_ALARM_FLAG_SMARTWAKE) ? alarm_cfg.window_min * 60u : 0;
+	cfg.window_s = window_s_locked();
 	smartwake_arm(&sw, &cfg, next_alarm_utc);
+	night_open = true;
 	state = NB_STATE_TRACKING;
-	LOG_INF("next alarm at %u (UTC), window %u min", next_alarm_utc, cfg.window_s / 60);
+	sleeplog_store_begin(now - EPOCH_S); /* the epoch that just ended is the first one */
+	sleeplog_store_event(now, NB_EV_NIGHT_STARTED, (uint8_t)why);
+	LOG_INF("night started (reason %d)", why);
 }
 
 void band_set_time(const struct nb_time *t)
@@ -99,7 +146,11 @@ void band_set_time(const struct nb_time *t)
 	uptime_at_set_ms = k_uptime_get();
 	tz_offset_min = t->tz_offset_min;
 	time_set = true;
-	if (!small && (state == NB_STATE_IDLE || state == NB_STATE_TRACKING)) {
+	if (undocked_since_utc == 0 && !pmic_docked()) {
+		undocked_since_utc = t->utc; /* off the dock since before the clock was known */
+	}
+	if (!small && (state == NB_STATE_IDLE || state == NB_STATE_TRACKING ||
+		       state == NB_STATE_WAIT_NIGHT)) {
 		rearm_locked();
 	}
 	k_mutex_unlock(&lock);
@@ -130,10 +181,28 @@ void band_get_time(struct nb_time *t)
  * or a reflash without an erase keeps it. Loaded by settings_load() in ble_init(), after the
  * defaults are set in main().
  */
+static int night_settings_set(size_t len, settings_read_cb read_cb, void *cb_arg)
+{
+	struct nb_night_cfg c;
+
+	if (len != sizeof(c) || read_cb(cb_arg, &c, sizeof(c)) != sizeof(c) || !nb_night_cfg_valid(&c)) {
+		LOG_WRN("stored night settings ignored (bad size or values)");
+		return 0;
+	}
+	k_mutex_lock(&lock, K_FOREVER);
+	night_cfg = c;
+	night_saved = true;
+	k_mutex_unlock(&lock);
+	return 0;
+}
+
 static int alarm_settings_set(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg)
 {
 	struct nb_alarm_cfg c;
 
+	if (strcmp(name, "night") == 0) {
+		return night_settings_set(len, read_cb, cb_arg);
+	}
 	if (strcmp(name, "alarm") != 0) {
 		return -ENOENT;
 	}
@@ -164,8 +233,8 @@ void band_set_alarm(const struct nb_alarm_cfg *cfg)
 	k_mutex_lock(&lock, K_FOREVER);
 	alarm_cfg = *cfg;
 	alarm_saved = true;
-	if (state != NB_STATE_WAKING && state != NB_STATE_WAIT_REPEAT) {
-		rearm_locked();
+	if (state != NB_STATE_WAKING && state != NB_STATE_WAIT_REPEAT && state != NB_STATE_DONE) {
+		rearm_locked(); /* while DONE, the new alarm is armed at the reset */
 	}
 	k_mutex_unlock(&lock);
 	/* Keep it across resets; the RAM copy is already in use if the write fails. */
@@ -177,6 +246,48 @@ void band_set_alarm(const struct nb_alarm_cfg *cfg)
 	ble_status_changed();
 }
 
+void band_get_night(struct nb_night_cfg *cfg)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	*cfg = night_cfg;
+	k_mutex_unlock(&lock);
+}
+
+void band_set_night(const struct nb_night_cfg *cfg)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	night_cfg = *cfg; /* used from the next epoch on; a night already running carries on */
+	night_saved = true;
+	k_mutex_unlock(&lock);
+	int err = settings_save_one("nb/night", cfg, sizeof(*cfg));
+
+	if (err) {
+		LOG_WRN("night settings not saved to flash (%d)", err);
+	}
+	LOG_INF("night settings: flags %u, %02u:%02u, undock delay %u min", cfg->flags, cfg->hour,
+		cfg->minute, cfg->undock_delay_min);
+	ble_status_changed();
+}
+
+void band_log_clear(void)
+{
+	sleeplog_store_clear(band_now_utc());
+	ble_status_changed();
+}
+
+/* Dock state changed (from battery_refresh, main thread). */
+static void dock_changed(bool docked)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	uint32_t now = band_now_utc();
+
+	undocked_since_utc = docked ? 0 : now;
+	if (now) {
+		sleeplog_store_event(now, docked ? NB_EV_DOCKED : NB_EV_UNDOCKED, 0);
+	}
+	k_mutex_unlock(&lock);
+}
+
 void band_get_status(struct nb_status *st)
 {
 	k_mutex_lock(&lock, K_FOREVER);
@@ -185,14 +296,16 @@ void band_get_status(struct nb_status *st)
 	st->battery_pct = pmic_battery_pct();
 	st->flags = (pmic_docked() ? NB_FLAG_DOCKED : 0) | (pmic_charging() ? NB_FLAG_CHARGING : 0) |
 		    (time_set ? NB_FLAG_TIME_SET : 0) | (next_alarm_utc ? NB_FLAG_ALARM_ARMED : 0) |
-		    (sw.n ? NB_FLAG_LOG_HAS_DATA : 0) | (alarm_saved ? NB_FLAG_ALARM_SAVED : 0);
+		    (sleeplog_store_epochs() ? NB_FLAG_LOG_HAS_DATA : 0) |
+		    (alarm_saved ? NB_FLAG_ALARM_SAVED : 0) | (night_saved ? NB_FLAG_NIGHT_SAVED : 0) |
+		    (night_open ? NB_FLAG_NIGHT_STARTED : 0);
 	st->next_alarm_utc = next_alarm_utc;
 	st->fw_major = FW_MAJOR;
 	st->fw_minor = FW_MINOR;
 	st->last_wake_reason = last_wake_reason;
 	st->motor_check = motor_result;
 	st->last_wake_utc = last_wake_utc;
-	st->stored_epochs = sw.n; /* RAM only for now (TODO.md 3.4) */
+	st->stored_epochs = sleeplog_store_epochs();
 	k_mutex_unlock(&lock);
 }
 
@@ -211,7 +324,11 @@ static void repeat_fn(struct k_work *w)
 	k_mutex_lock(&lock, K_FOREVER);
 	if (state == NB_STATE_WAKING) {
 		if (repeats_left == 0 || alarm_cfg.repeat_min == 0) {
-			rearm_locked(); /* done: on to the next alarm */
+			if (last_wake_reason != NB_WAKE_TEST) {
+				state = NB_STATE_DONE; /* re-arms 1 h after the alarm time */
+			} else {
+				rearm_locked(); /* test over: back to the night */
+			}
 		} else {
 			repeats_left--;
 			state = NB_STATE_WAIT_REPEAT;
@@ -229,7 +346,17 @@ static void wake_locked(enum nb_wake_reason why)
 	last_wake_reason = why;
 	last_wake_utc = band_now_utc();
 	repeats_left = alarm_cfg.max_repeats;
-	smartwake_disarm(&sw);
+	if (why != NB_WAKE_TEST) {
+		/* This alarm is used up, even if it woke early in the window: a dismiss or the end of
+		 * the repeats then re-arms tomorrow's, never this morning's again (fw 0.9 bug). */
+		done_alarm_utc = next_alarm_utc;
+		smartwake_disarm(&sw); /* a test at night leaves the night's tracking running */
+		uint8_t ev = why == NB_WAKE_LIGHT_SLEEP ? NB_EV_WOKE_LIGHT
+			     : why == NB_WAKE_EXACT     ? NB_EV_EXACT_ALARM
+							: NB_EV_WOKE_DEADLINE;
+
+		sleeplog_store_event(last_wake_utc, ev, 0);
+	}
 	LOG_INF("wake: reason %d", why);
 	buzz_locked();
 }
@@ -302,19 +429,73 @@ void band_motion_stream(bool on)
 	k_sem_give(&fifo_ready); /* let the main loop apply it now */
 }
 
-void band_dismiss(void)
+/* how: logged with the DISMISSED event, 0 = from the app, 1 = by moving (move to stop). */
+static void dismiss_locked(uint8_t how)
 {
-	k_mutex_lock(&lock, K_FOREVER);
 	k_work_cancel_delayable(&test_alarm_work);
 	haptics_stop();
 	k_work_cancel_delayable(&repeat_work);
 	if (state == NB_STATE_WAKING || state == NB_STATE_WAIT_REPEAT ||
 	    state == NB_STATE_IN_WINDOW) {
-		/* TODO(TODO.md 3.3): dismissing during the window should skip today's alarm only. */
-		rearm_locked();
+		bool test = state != NB_STATE_IN_WINDOW && last_wake_reason == NB_WAKE_TEST;
+
+		if (!test) {
+			uint32_t now = band_now_utc();
+
+			if (now) {
+				sleeplog_store_event(now, NB_EV_DISMISSED, how);
+			}
+			if (state == NB_STATE_IN_WINDOW) {
+				done_alarm_utc = next_alarm_utc; /* up early: this alarm is done */
+				smartwake_disarm(&sw);
+			}
+			/* Stop here; the night log carries on, and the band re-arms for the next alarm
+			 * 1 h after this alarm's time (end_of_epoch). */
+			state = NB_STATE_DONE;
+		} else {
+			rearm_locked();
+		}
 	}
+}
+
+void band_dismiss(void)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	dismiss_locked(0);
 	k_mutex_unlock(&lock);
 	ble_status_changed();
+}
+
+/*
+ * Move to stop (Night settings move_stop_s): while the alarm rings, moving for that long without
+ * a break stops it like a dismiss. Fed every FIFO batch from the main loop.
+ */
+static struct movestop mstop;
+
+static void move_stop_batch(const struct accel_sample *s, int n, bool motor_on)
+{
+	static bool motor_was_on;
+	bool stop = false;
+	/* A batch that straddles the motor stopping still holds some of its shaking: skip it too. */
+	bool shaky = motor_on || motor_was_on;
+
+	motor_was_on = motor_on;
+	k_mutex_lock(&lock, K_FOREVER);
+	if ((state == NB_STATE_WAKING || state == NB_STATE_WAIT_REPEAT) && night_cfg.move_stop_s) {
+		if (shaky) {
+			movestop_skip(&mstop);
+		} else if (movestop_feed(&mstop, s, (uint32_t)n, night_cfg.move_stop_s)) {
+			LOG_INF("move to stop: moved %u s, alarm stopped", night_cfg.move_stop_s);
+			dismiss_locked(1);
+			stop = true;
+		}
+	} else {
+		movestop_reset(&mstop);
+	}
+	k_mutex_unlock(&lock);
+	if (stop) {
+		ble_status_changed();
+	}
 }
 
 /* IDENTIFY: blink the LED blue twice (on 250 ms, off 250 ms) from a work item, so the Bluetooth
@@ -355,9 +536,33 @@ static void end_of_epoch(uint16_t activity)
 
 	k_mutex_lock(&lock, K_FOREVER);
 	now = band_now_utc();
-	r = now ? smartwake_feed(&sw, now, activity) : SMARTWAKE_NONE;
+	if (pmic_docked()) {
+		activity = ACTIVITY_NONE; /* on the dock: not worn */
+	}
+	if (state == NB_STATE_DONE && now && alarm_reset_due(done_alarm_utc, now)) {
+		close_night_locked(); /* saves the night to flash */
+		rearm_locked();
+		changed = true;
+	}
+	if (now && next_alarm_utc && !night_open && state == NB_STATE_WAIT_NIGHT) {
+		enum night_reason why;
+		uint32_t start = night_start_utc(&night_cfg, next_alarm_utc, tz_offset_min,
+						 window_s_locked(), undocked_since_utc, &why);
+
+		if (now >= start) {
+			open_night_locked(now, why);
+			changed = true;
+		}
+	}
+	if (night_open) {
+		sleeplog_store_epoch(activity);
+	}
+	r = (now && night_open) ? smartwake_feed(&sw, now, activity) : SMARTWAKE_NONE;
 	if (state == NB_STATE_TRACKING && sw.armed && now + sw.cfg.window_s >= sw.alarm_s) {
 		state = NB_STATE_IN_WINDOW;
+		if (sw.cfg.window_s) {
+			sleeplog_store_event(now, NB_EV_WINDOW_STARTED, alarm_cfg.window_min);
+		}
 		changed = true;
 	}
 	if (r == SMARTWAKE_LIGHT_SLEEP) {
@@ -393,6 +598,7 @@ static void battery_refresh(void)
 	}
 	if (docked != last_docked) {
 		charge_led_kick(); /* backup for a missed /PG edge */
+		dock_changed(docked);
 	}
 	if (pct != last_pct || docked != last_docked || charging_now != last_charging) {
 		last_pct = pct;
@@ -418,6 +624,7 @@ int main(void)
 	LOG_INF("NudgeBand firmware %d.%d", FW_MAJOR, FW_MINOR);
 
 	nb_alarm_cfg_default(&alarm_cfg);
+	nb_night_cfg_default(&night_cfg);
 	err = board_io_init();
 	if (err) {
 		LOG_ERR("board_io_init failed (%d)", err);
@@ -474,6 +681,7 @@ int main(void)
 		bool in_buzz = busy || buzz_prev;
 
 		if (n > 0) {
+			move_stop_batch(batch, n, busy);
 			motor_check_add(&mcheck, batch, (uint32_t)n, in_buzz);
 			if (in_buzz) {
 				acc.have_prev = false; /* don't count the jump across the buzz either */
@@ -492,7 +700,7 @@ int main(void)
 			ble_status_changed();
 		}
 		buzz_prev = busy;
-		/* TODO(TODO.md 3.1): mark epochs as "no data" (0xFFFF) while docked or off the wrist. */
+		/* TODO(TODO.md 3.1): also mark epochs as "no data" while off the wrist (docked is done). */
 		while (k_uptime_get() >= epoch_end_ms) {
 			end_of_epoch(activity_end_epoch(&acc));
 			epoch_end_ms += EPOCH_S * 1000;

@@ -71,19 +71,6 @@ fun BandScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         UpdateBanner(vm)
 
-        Card(Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Use simulated band", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Try the app before your band is built. Turn off to connect a real band.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Switch(checked = useSim, onCheckedChange = vm::setUseSimulator)
-            }
-        }
-
         when (val l = link) {
             is LinkState.Connected -> ConnectedCard(bandName ?: l.name, bandName != null, status, alarm?.enabled == true, vm)
             is LinkState.Connecting -> Card(Modifier.fillMaxWidth()) {
@@ -136,6 +123,20 @@ fun BandScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
 
         if (useSim) SimulatorCard(vm, link is LinkState.Connected)
         AppVersionCard(vm)
+
+        // At the bottom (user, 2026-12-09): a setting for trying the app, not daily use.
+        Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Use simulated band", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Try the app before your band is built. Turn off to connect a real band.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(checked = useSim, onCheckedChange = vm::setUseSimulator)
+            }
+        }
     }
 }
 

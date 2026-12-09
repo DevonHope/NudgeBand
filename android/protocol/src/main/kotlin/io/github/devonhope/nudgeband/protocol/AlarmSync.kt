@@ -30,3 +30,25 @@ fun decideAlarmSync(
     }
     return AlarmSyncAction.UseBand(band)
 }
+
+/** What to do with the night settings on connect (same rule as the alarm). */
+sealed interface NightSyncAction {
+    data class UseBand(val night: NightConfig) : NightSyncAction
+    data class SendToBand(val night: NightConfig) : NightSyncAction
+    /** Nothing to do (firmware before 0.10 has no night settings). */
+    data object None : NightSyncAction
+}
+
+/** Night settings sync on connect: the band wins, unless the app's copy is newer or the band has only its default. */
+fun decideNightSync(
+    app: NightConfig?,
+    appChangedSinceSync: Boolean,
+    band: NightConfig?,
+    bandHasSavedNight: Boolean,
+): NightSyncAction {
+    if (band == null) return NightSyncAction.None
+    if (app != null && app != band && (appChangedSinceSync || !bandHasSavedNight)) {
+        return NightSyncAction.SendToBand(app)
+    }
+    return NightSyncAction.UseBand(band)
+}

@@ -8,6 +8,7 @@ enum class LogEventKind(val code: Int, val label: String) {
     DOCKED(5, "Put on dock"),
     UNDOCKED(6, "Taken off dock"),
     EXACT_ALARM(7, "Exact alarm"),
+    NIGHT_STARTED(8, "Night started"),
     UNKNOWN(0, "Unknown event");
 
     companion object {
@@ -119,6 +120,9 @@ class LogAssembler {
     private val packets = mutableListOf<LogPacket>()
     var finished = false
         private set
+
+    /** Packets received so far (to tell a slow download from a stalled one). */
+    val received: Int get() = packets.size
 
     /** Returns true once the END packet has arrived. */
     fun add(raw: ByteArray): Boolean = add(LogPacket.decode(raw))

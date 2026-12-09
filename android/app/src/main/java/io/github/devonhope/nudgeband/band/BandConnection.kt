@@ -5,6 +5,7 @@ import io.github.devonhope.nudgeband.protocol.BandStatus
 import io.github.devonhope.nudgeband.protocol.ControlCommand
 import io.github.devonhope.nudgeband.protocol.ControlResult
 import io.github.devonhope.nudgeband.protocol.MotionSample
+import io.github.devonhope.nudgeband.protocol.NightConfig
 import io.github.devonhope.nudgeband.protocol.SleepLog
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +30,8 @@ interface BandConnection {
     val found: StateFlow<List<FoundBand>>
     val status: StateFlow<BandStatus?>
     val alarm: StateFlow<AlarmConfig?>
+    /** When the band starts tracking the night (firmware 0.10+); null if it has no such setting. */
+    val night: StateFlow<NightConfig?>
     /** The band's own name (firmware 0.7+); null if it has none to read. */
     val bandName: StateFlow<String?>
 
@@ -40,6 +43,8 @@ interface BandConnection {
     fun disconnect()
 
     suspend fun writeAlarm(config: AlarmConfig)
+    /** Night start settings (firmware 0.10+), kept in the band's flash. */
+    suspend fun writeNight(config: NightConfig)
     /** Renames the band (kept in its flash; advertised after it disconnects). */
     suspend fun writeName(name: String)
     suspend fun command(cmd: ControlCommand): ControlResult

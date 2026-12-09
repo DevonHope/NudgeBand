@@ -77,6 +77,7 @@ NudgeBand UUIDs share the base `a56eXXXX-a414-4c37-89d9-4dcc3036748e`:
 | Sleep log | `0x0006` | notify | up to MTU - 3 |
 | Name | `0x0007` | read, write (encrypted) | 1 to 20 (fw 0.7+) |
 | Motion (debug) | `0x0008` | notify | 7, 13 or 19 (fw 0.9+) |
+| Night settings | `0x0009` | read, write (encrypted) | 8 (fw 0.10+) |
 
 The app asks for an ATT MTU of 247. Everything must still work at the default MTU of 23.
 
@@ -114,25 +115,59 @@ app syncs them: **the band's alarm wins**, except when the user saved a new alar
 hasn't reached the band yet (saved while disconnected, or the write failed), or when Status bit 5
 is clear (the band has only its default, e.g. after an erase): then the app writes its copy.
 
-Dismiss: the `DISMISS` command from the app always works. Dismissing on the band itself is TBD
+Dismiss: the `DISMISS` command from the app always works. While the alarm is in its window or
+ringing (Status state 2, 3 or 4, or by the saved alarm's schedule before the band has connected),
+the app shows a "Stop alarm" popup on every tab; it connects if needed and repeats `DISMISS` until
+Status leaves those states (up to 3 minutes). Dismissing in the window skips that morning's alarm;
+the band then waits in state 6 and re-arms 1 h after the alarm time (fw 0.10+). Dismissing on the band itself is TBD
 (tap in the pauses between buzzes, or sustained movement): double-tap detection needs a 400 Hz+
 sample rate, the band samples at 12.5 Hz, and the motor's shaking looks like taps.
+
+### Night settings (`0x0009`, fw 0.10+)
+
+When the band starts tracking the night. The band measures movement all the time, but only the
+night goes into the sleep log and into smart wake's threshold (the median of the night so far).
+
+| Offset | Type | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | u8 | version | 1 |
+| 1 | u8 | flags | bit 0 start at a set time, bit 1 start when taken off the dock |
+| 2 | u8 | hour | local time, 0 to 23 (bit 0) |
+| 3 | u8 | minute | 0 to 59 |
+| 4 | u8 | undock delay minutes | 0 to 120 (bit 1): start this long after leaving the dock |
+| 5 | u8 | move to stop seconds | 0 = off (default), else 30 to 180: while the alarm rings, moving this long without a break stops it like a dismiss (event 4, argument 1). Only batches with the motor off count; two still batches (about 4 s) restart the count |
+| 6 | 2 x u8 | reserved | 0 |
+
+- With both flags set, the night starts at **whichever comes first**.
+- With neither set (the default), the night is the **9 hours before the alarm**.
+- Always: never more than 12 h before the alarm, and never later than the start of the wake
+  window (so smart wake has a night even if the band stays on the dock).
+- The set time is the last one before the alarm: 22:30 for a 07:45 alarm is the evening before,
+  00:30 is after midnight.
+- Epochs while the band is on the dock are logged as `0xFFFF` (no data) and left out of smart wake.
+- The night ends **1 hour after the alarm time**: then the band saves it and arms the next alarm.
+  Dismissing (while buzzing, or early inside the wake window, which skips that alarm) only stops
+  the alarm: Status goes to state 6 "alarm done" and the log keeps running until that reset.
+
+Kept in flash like the alarm; Status bit 6 says the app set it. On connect the app syncs it with
+the same rule as the alarm (the band wins, unless the user changed it in the app since the last
+sync or the band has only its default).
 
 ### Status (`0x0004`)
 
 | Offset | Type | Field | Notes |
 | --- | --- | --- | --- |
 | 0 | u8 | version | 1 |
-| 1 | u8 | state | 0 idle, 1 tracking, 2 in wake window, 3 waking (buzzing), 4 waiting to repeat |
+| 1 | u8 | state | 0 idle, 1 tracking, 2 in wake window, 3 waking (buzzing), 4 waiting to repeat, 5 waiting for the night to start (fw 0.10+), 6 alarm done for today (fw 0.10+) |
 | 2 | u8 | battery percent | 0 to 100, estimated from the BQ25125 VBMON battery-voltage reading (no fuel gauge); 0xFF = not read yet (the app shows "not measured yet"). Measured every 30 s, on the dock too. One VBMON step is about 84 mV (10-18 % of charge), so the band shows a smoothed estimate: while charging it adds charge put in (30 mA into 60 mAh, tapering near full), and each reading nudges it at most 1 %; it never drops while charging or rises on battery. 100 only when the charger says done |
-| 3 | u8 | flags | bit 0 docked, bit 1 charging, bit 2 time set, bit 3 alarm armed, bit 4 log has data, bit 5 alarm saved (set by the app and kept in flash, not the default; fw 0.7+) |
+| 3 | u8 | flags | bit 0 docked, bit 1 charging, bit 2 time set, bit 3 alarm armed, bit 4 log has data, bit 5 alarm saved (set by the app and kept in flash, not the default; fw 0.7+), bit 6 night settings saved (fw 0.10+), bit 7 tonight's tracking has started (fw 0.10+) |
 | 4 | u32 | next alarm UTC | 0 if none; the end of the next wake window |
 | 8 | u8 | firmware major | |
 | 9 | u8 | firmware minor | |
 | 10 | u8 | last wake reason | 0 none, 1 light sleep, 2 window ended (deadline), 3 test buzz, 4 exact alarm |
 | 11 | u8 | motor check | did the motion sensor feel the last buzz: 0 unknown (no buzz yet, too short, or the wrist moved too much to tell), 1 felt, 2 not felt (motor or driver problem). Older firmware sends 0 |
 | 12 | u32 | last wake UTC | 0 if none |
-| 16 | u16 | stored log epochs | number of 30 s epochs in flash |
+| 16 | u16 | stored log epochs | number of 30 s epochs in flash (all stored nights) |
 
 The band notifies Status when it changes (state, flags, battery change of 5 % or more).
 
@@ -160,7 +195,14 @@ Write with response. The band answers each command with an **indication**:
 | 4 | not ready (e.g. time not set) |
 
 `LOG_READ` answers OK first, then streams Sleep log notifications, ending with an END packet.
-Until the flash log exists in the firmware, `LOG_READ` and `LOG_CLEAR` answer 1 (not supported).
+The app must turn on Sleep log notifications first (else 4, not ready); a second `LOG_READ` while
+one is running answers 3 (busy). The band sends every stored night that has epochs or events at or
+after "from", whole (the app drops what it already has by epoch time), oldest night first.
+`LOG_CLEAR` deletes the stored nights; a night in progress carries on, empty from that moment.
+Firmware before 0.10 answers 1 (not supported) to both.
+
+The band keeps the last **7 nights** in flash (fw 0.10+), each up to 12 h, written every 2 h, at
+the end of the night, and when the app reads the log.
 
 ### Name (`0x0007`)
 
@@ -185,7 +227,7 @@ Each notification starts with a type byte and a `u16` sequence number (starting 
 | 8 | u8 | count N |
 | 9 | N x u16 | activity per epoch |
 
-Activity is the raw movement for that 30 s epoch: the accelerometer is sampled at 12.5 Hz, and for
+Each DATA packet holds consecutive epochs of one night; nights are not joined. Activity is the raw movement for that 30 s epoch: the accelerometer is sampled at 12.5 Hz, and for
 each sample the band adds `|dx| + |dy| + |dz|` (change from the previous sample, in mg) when it is above
 a 20 mg deadband. The sum is in mg and saturates at 65534. `0xFFFF` means no data (band off the wrist,
 on the dock, or not running). About 960 epochs (1.9 KB) per 8-hour night.
@@ -199,7 +241,7 @@ N fits the MTU: N = (MTU - 3 - 9) / 2, so 5 at the default MTU of 23 and 117 at 
 | 0 | u8 | type = 2 |
 | 1 | u16 | sequence |
 | 3 | u32 | UTC |
-| 7 | u8 | event: 1 window started, 2 woke in light sleep, 3 woke at window end, 4 dismissed, 5 docked, 6 undocked, 7 exact alarm |
+| 7 | u8 | event: 1 window started, 2 woke in light sleep, 3 woke at window end, 4 dismissed, 5 docked, 6 undocked, 7 exact alarm, 8 night started (fw 0.10+; argument 1 at the set time, 2 after undocking, 3 automatic) |
 | 8 | u8 | argument (event specific, 0 if unused) |
 
 **END (`0x03`)**
@@ -267,3 +309,7 @@ All numbers are first guesses and will be tuned from real nights.
   the background when it is set. Small Time corrections no longer re-arm the alarm.
 - Motor check (after fw 0.9): Status byte 11 (was reserved) reports whether the motion sensor
   felt the last buzz; buzz samples are masked out of the activity measure.
+- fw 0.10 (2026-12-09): Night settings characteristic `0x0009` (night start at a set time and/or
+  after undocking). Status state 5 "waiting for night", flag bits 6 and 7. `LOG_READ` and
+  `LOG_CLEAR` implemented (7 nights in flash), event 8 "night started". Docked epochs are 0xFFFF
+  and skipped by smart wake. The night no longer restarts on every alarm or clock write.

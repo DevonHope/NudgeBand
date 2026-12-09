@@ -22,6 +22,7 @@ import android.os.ParcelUuid
 import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.devonhope.nudgeband.protocol.AlarmConfig
+import io.github.devonhope.nudgeband.protocol.NightConfig
 import io.github.devonhope.nudgeband.protocol.BandName
 import io.github.devonhope.nudgeband.protocol.BandStatus
 import io.github.devonhope.nudgeband.protocol.ControlCommand
@@ -68,6 +69,8 @@ class BleBandConnection(private val context: Context) : BandConnection {
     override val status: StateFlow<BandStatus?> = _status
     private val _alarm = MutableStateFlow<AlarmConfig?>(null)
     override val alarm: StateFlow<AlarmConfig?> = _alarm
+    private val _night = MutableStateFlow<NightConfig?>(null)
+    override val night: StateFlow<NightConfig?> = _night
     private val _bandName = MutableStateFlow<String?>(null)
     override val bandName: StateFlow<String?> = _bandName
     private val _motion = MutableSharedFlow<List<MotionSample>>(extraBufferCapacity = 64)
@@ -350,6 +353,8 @@ class BleBandConnection(private val context: Context) : BandConnection {
         // A bonded band restores the motion subscription on reconnect: switch it off until the
         // Test tab asks for it (it costs battery).
         if (hasCharacteristic(NudgeUuids.MOTION)) runCatching { enableNotify(NudgeUuids.MOTION, indicate = false, on = false) }
+        // Night settings: firmware 0.10+ only.
+        _night.value = if (hasCharacteristic(NudgeUuids.NIGHT)) NightConfig.decode(read(NudgeUuids.NIGHT)) else null
         // Name characteristic: firmware 0.7+ only.
         _bandName.value = if (hasCharacteristic(NudgeUuids.NAME)) BandName.decode(read(NudgeUuids.NAME)) else null
     }
@@ -364,6 +369,7 @@ class BleBandConnection(private val context: Context) : BandConnection {
         gatt = null
         _status.value = null
         _alarm.value = null
+        _night.value = null
         _bandName.value = null
         pendingOp?.completeExceptionally(BandException("Disconnected"))
         servicesWait?.completeExceptionally(BandException("Disconnected"))
@@ -384,6 +390,15 @@ class BleBandConnection(private val context: Context) : BandConnection {
         val back = AlarmConfig.decode(read(NudgeUuids.ALARM))
         _alarm.value = back
         if (back != config) throw BandException("The band didn't keep the alarm. Try saving again.")
+        _status.value = BandStatus.decode(read(NudgeUuids.STATUS))
+    }
+
+    override suspend fun writeNight(config: NightConfig) {
+        if (!hasCharacteristic(NudgeUuids.NIGHT)) throw BandException("Update the band's firmware (0.10+) for night settings")
+        write(NudgeUuids.NIGHT, config.encode())
+        val back = NightConfig.decode(read(NudgeUuids.NIGHT))
+        _night.value = back
+        if (back != config) throw BandException("The band didn't keep the night settings. Try saving again.")
         _status.value = BandStatus.decode(read(NudgeUuids.STATUS))
     }
 
@@ -430,8 +445,13 @@ class BleBandConnection(private val context: Context) : BandConnection {
         try {
             val result = command(ControlCommand.LogRead(fromUtc))
             if (result != ControlResult.OK) throw BandException("Band said: ${result.label}")
-            // About 2 KB a night; even at the smallest MTU this is a few seconds.
-            withTimeout(60_000) { done.await() }
+            // Up to 7 nights (about 14 KB): seconds at MTU 247, a minute or more at MTU 23. Wait as
+            // long as packets keep coming; give up after 15 s with none.
+            var seen = -1
+            while (withTimeoutOrNull(15_000) { done.await() } == null) {
+                if (asm.received == seen) throw BandException("Log download stalled. Tap Sync again.")
+                seen = asm.received
+            }
             return asm.result()
         } finally {
             assembler = null

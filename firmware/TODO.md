@@ -103,7 +103,10 @@ Do these on one board at a time, in order, powered from the dock.
 
 - [~] **3.1** Movement tracking: FIFO batches into the movement measure (`activity.c`, tested),
   one value per 30 s epoch.
-  - [ ] Mark epochs as "no data" (0xFFFF) while docked, off the wrist or before the time is set.
+  - [x] Mark epochs as "no data" (0xFFFF) while docked (fw 0.10).
+  - [ ] Also while off the wrist.
+  - [x] Night start (fw 0.10, `night.c`): at a set time and/or after undocking (+ delay), else
+    9 h before the alarm; Night settings characteristic `0x0009`, kept in flash.
 - [~] **3.2** Timekeeping: UTC from the phone plus uptime (GRTC on the LFXO).
   - [ ] Keep time across a reset where possible (retained RAM).
   - [ ] Daylight-saving changes overnight when the phone is not connected: have the app send the
@@ -114,11 +117,11 @@ Do these on one board at a time, in order, powered from the dock.
     400 Hz or more, and the motor shaking the sensor will look like taps. Options: listen for taps
     only in the pauses between buzzes (sensor switched to a fast rate then), or treat sustained
     movement after the buzz as "awake". Decide on real hardware.
-  - [ ] Dismissing during the window should skip only today's alarm (today it re-arms the same alarm).
+  - [x] Dismissing during the window skips only today's alarm (fw 0.10).
   - [ ] A one-off alarm (no repeat days) switches itself off after it fires.
 - [x] **3.4a** Smart-wake decision (`smartwake.c`, host-tested). See "Smart-wake algorithm" below.
-- [ ] **3.4** Sleep log storage: keep the last 7 nights of epochs (about 2 KB per night) in RRAM
-  (ZMS or a small ring buffer partition), with wake and dock events, for the app to download.
+- [x] **3.4** Sleep log storage (fw 0.10, `sleeplog.c` + `sleeplog_store.c`): last 7 nights in
+  settings/ZMS, chunks of 2 h, with night-start, window, wake, dismiss and dock events.
 - [~] **3.5** Keep settings (alarm, UTC offset, motor calibration) in flash so a reset doesn't lose
   them. fw 0.7: the alarm is kept (settings key `nb/alarm`) and Status flag bit 5 says it was set
   by the app; the app syncs on connect (band wins unless the user just changed it in the app, or
@@ -141,7 +144,7 @@ Do these on one board at a time, in order, powered from the dock.
 - [~] **4.3b** Debug tools (fw 0.9): Motion characteristic 0x0008 streams raw x/y/z in 3-sample
   batches only while the app's Test tab subscribes; TEST_ALARM 0x07 runs the full wake-up after a
   delay. Needs a band test: stream rate, battery cost, test alarm ramp/repeat/dismiss.
-- [ ] **4.4** Sleep log transfer: `LOG_READ` streams DATA, EVENT and END packets sized to the ATT
+- [x] **4.4** (fw 0.10) Sleep log transfer: `LOG_READ` streams DATA, EVENT and END packets sized to the ATT
   MTU (5 epochs per packet at MTU 23, 117 at MTU 247); `LOG_CLEAR`.
 - [~] **4.5** Battery and Device Information services (Zephyr's BAS and DIS); feed BAS from 2.1.
 - [ ] **4.6** Updates over the air: MCUboot + MCUmgr SMP over Bluetooth. Signed images; keep the

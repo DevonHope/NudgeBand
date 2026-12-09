@@ -11,11 +11,15 @@ import io.github.devonhope.nudgeband.band.LinkState
 import io.github.devonhope.nudgeband.band.SimulatedBandConnection
 import io.github.devonhope.nudgeband.data.SleepStore
 import io.github.devonhope.nudgeband.protocol.AlarmConfig
+import io.github.devonhope.nudgeband.protocol.AlarmStop
 import io.github.devonhope.nudgeband.protocol.AlarmSyncAction
 import io.github.devonhope.nudgeband.protocol.decideAlarmSync
 import io.github.devonhope.nudgeband.protocol.ControlCommand
 import io.github.devonhope.nudgeband.protocol.ControlResult
 import io.github.devonhope.nudgeband.protocol.MotionSample
+import io.github.devonhope.nudgeband.protocol.NightConfig
+import io.github.devonhope.nudgeband.protocol.NightSyncAction
+import io.github.devonhope.nudgeband.protocol.decideNightSync
 import io.github.devonhope.nudgeband.protocol.SleepLog
 import io.github.devonhope.nudgeband.sync.TimeSyncScan
 import io.github.devonhope.nudgeband.update.AppUpdater
@@ -31,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.TimeZone
 
 class BandViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("nudgeband", Context.MODE_PRIVATE)
@@ -101,7 +106,7 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
             prefs.edit().putString(KEY_NAME, band.name).putString(KEY_ADDRESS, band.address).apply()
             TimeSyncScan.register(getApplication(), band.address)
         }
-        _message.value = "Connected to ${band.name}" + syncAlarm()
+        _message.value = "Connected to ${band.name}" + syncAlarm() + syncNight()
     }
 
     // ---- Auto-reconnect to the saved band ----
@@ -225,6 +230,45 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The app's copy of the night settings; null until saved or synced. */
+    private val _savedNight = MutableStateFlow(loadSavedNight())
+    val savedNight: StateFlow<NightConfig?> = _savedNight
+
+    private fun loadSavedNight(): NightConfig? = prefs.getString(KEY_NIGHT, null)?.let { hex ->
+        runCatching { NightConfig.decode(hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()) }.getOrNull()
+    }
+
+    private fun storeNight(config: NightConfig, changedInApp: Boolean) {
+        val hex = config.encode().joinToString("") { "%02x".format(it) }
+        prefs.edit().putString(KEY_NIGHT, hex).putBoolean(KEY_NIGHT_PENDING, changedInApp).apply()
+        _savedNight.value = config
+    }
+
+    /** Same rule as the alarm (decideNightSync). Bands before firmware 0.10 have no night settings. */
+    private suspend fun syncNight(): String {
+        val c = _connection.value
+        val action = decideNightSync(
+            app = _savedNight.value,
+            appChangedSinceSync = prefs.getBoolean(KEY_NIGHT_PENDING, false),
+            band = c.night.value,
+            bandHasSavedNight = c.status.value?.nightSaved ?: true,
+        )
+        return when (action) {
+            is NightSyncAction.UseBand -> {
+                storeNight(action.night, changedInApp = false)
+                ""
+            }
+            is NightSyncAction.SendToBand -> try {
+                c.writeNight(action.night)
+                storeNight(action.night, changedInApp = false)
+                ""
+            } catch (e: Exception) {
+                ". Couldn't send your night settings: ${e.message ?: e.javaClass.simpleName}"
+            }
+            NightSyncAction.None -> ""
+        }
+    }
+
     fun reconnectSaved() {
         val address = savedBandAddress ?: return
         connect(FoundBand(savedBandName ?: "NudgeBand", address, 0))
@@ -246,9 +290,13 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
             if (alias) "" else ". Android's Bluetooth settings keep the old name until the band is paired again."
     }
 
-    /** Saves in the app, then on the band if connected; otherwise it goes on the next connect. */
-    fun saveAlarm(config: AlarmConfig) = run(null) {
+    /**
+     * Saves the alarm and the night settings in the app, then on the band if connected; otherwise
+     * they go on the next connect. [night] is skipped on a band without night settings (fw < 0.10).
+     */
+    fun saveAlarm(config: AlarmConfig, night: NightConfig? = null) = run(null) {
         storeAlarm(config, changedInApp = true)
+        if (night != null) storeNight(night, changedInApp = true)
         val c = _connection.value
         if (c.link.value !is LinkState.Connected) {
             _message.value = "Alarm saved. It goes to the band next time it connects."
@@ -256,12 +304,92 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         }
         c.writeAlarm(config)
         storeAlarm(config, changedInApp = false)
-        _message.value = "Alarm saved on the band"
+        var note = ""
+        if (night != null) {
+            if (c.night.value == null) {
+                note = ". Night settings need band firmware 0.10 or newer."
+            } else {
+                if (c.night.value != night) c.writeNight(night)
+                storeNight(night, changedInApp = false)
+            }
+        }
+        _message.value = "Saved on the band$note"
     }
 
     fun testBuzz(intensity: Int) = command(ControlCommand.TestBuzz(intensity, 2), "Buzzing for 2 seconds")
     fun identify() = command(ControlCommand.Identify, "Band LED blinking")
     fun dismiss() = command(ControlCommand.Dismiss, "Alarm dismissed")
+
+    // ---- "Stop alarm" popup ----
+
+    private val _stoppedAlarm = MutableStateFlow(prefs.getLong(KEY_STOPPED_ALARM, 0L))
+    /** The alarm (UTC) the user already stopped or waved away; no popup for it again. */
+    val stoppedAlarm: StateFlow<Long> = _stoppedAlarm
+    private val _stopping = MutableStateFlow(false)
+    /** True while the app is trying to stop the alarm. */
+    val stopping: StateFlow<Boolean> = _stopping
+    private var stopJob: Job? = null
+
+    /** The alarm the popup is for right now (UTC), or null for no popup. */
+    fun alarmToStop(nowMs: Long = System.currentTimeMillis()): Long? {
+        val c = _connection.value
+        val status = if (c.link.value is LinkState.Connected) c.status.value else null
+        val offset = TimeZone.getDefault().getOffset(nowMs) / 60_000
+        val key = AlarmStop.alarmKey(status, c.alarm.value ?: _savedAlarm.value, nowMs / 1000, offset)
+        return key?.takeIf { it != _stoppedAlarm.value || _stopping.value }
+    }
+
+    /** "Not now": hide the popup for this alarm (the band keeps going). */
+    fun hideStopPopup(alarmUtc: Long) {
+        prefs.edit().putLong(KEY_STOPPED_ALARM, alarmUtc).apply()
+        _stoppedAlarm.value = alarmUtc
+    }
+
+    /**
+     * "Stop alarm": send Dismiss until the band confirms it stopped (Status leaves the window /
+     * ringing states), connecting first if needed. Keeps trying for [STOP_TRY_MS].
+     */
+    fun stopAlarm(alarmUtc: Long) {
+        if (stopJob?.isActive == true) return
+        stopJob = viewModelScope.launch {
+            _stopping.value = true
+            stopAutoReconnect() // this loop does its own, faster, connects
+            val until = System.currentTimeMillis() + STOP_TRY_MS
+            var stopped = false
+            var tries = 0
+            try {
+                while (isActive && System.currentTimeMillis() < until) {
+                    val c = _connection.value
+                    if (c.link.value !is LinkState.Connected) {
+                        val address = savedBandAddress
+                        if (c.isSimulated || address == null) break
+                        runCatching { connectAndSync(FoundBand(savedBandName ?: "NudgeBand", address, 0)) }
+                            .onFailure { Log.w(TAG, "stop alarm: connect failed: ${it.message}") }
+                        if (_connection.value.link.value !is LinkState.Connected) { delay(1_000); continue }
+                    }
+                    tries++
+                    val result = runCatching { _connection.value.command(ControlCommand.Dismiss) }
+                        .onFailure { Log.w(TAG, "stop alarm: dismiss failed: ${it.message}") }
+                        .getOrNull()
+                    if (result == ControlResult.OK) {
+                        delay(800) // let the band's Status notification arrive
+                        val st = _connection.value.status.value
+                        if (st == null || !AlarmStop.isActive(st.state)) { stopped = true; break }
+                    }
+                    delay(1_500)
+                }
+            } finally {
+                _stopping.value = false
+                if (stopped) {
+                    hideStopPopup(alarmUtc)
+                    _message.value = "Alarm stopped"
+                } else if (isActive) {
+                    _message.value = "Couldn't stop the alarm from the phone ($tries tries). Keep the app open near the band and tap Stop again."
+                }
+                if (foreground) startAutoReconnect()
+            }
+        }
+    }
 
     private fun command(cmd: ControlCommand, ok: String) = run(ok) {
         val result = _connection.value.command(cmd)
@@ -360,5 +488,9 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_ADDRESS = "band_address"
         private const val KEY_ALARM = "alarm"
         private const val KEY_ALARM_PENDING = "alarm_changed_in_app"
+        private const val KEY_NIGHT = "night"
+        private const val KEY_NIGHT_PENDING = "night_changed_in_app"
+        private const val KEY_STOPPED_ALARM = "stopped_alarm_utc"
+        private const val STOP_TRY_MS = 3 * 60_000L
     }
 }

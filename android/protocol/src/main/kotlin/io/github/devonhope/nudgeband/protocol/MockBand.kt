@@ -47,6 +47,11 @@ class MockBand(
     /** Like the firmware's flash copy: set once the app has written an alarm. */
     var alarmSaved = false
         private set
+    var night = NightConfig()
+        private set
+    /** Set once the app has written night settings (fw 0.10+). */
+    var nightSaved = false
+        private set
     private var state = BandState.IDLE
     private var lastWakeReason = WakeReason.NONE
     /** The simulated motor always works. */
@@ -66,6 +71,7 @@ class MockBand(
         alarmArmed = alarm.enabled && time != null,
         logHasData = epochs.isNotEmpty(),
         alarmSaved = alarmSaved,
+        nightSaved = nightSaved,
         nextAlarmUtc = if (time == null) 0 else AlarmSchedule.nextAlarmUtc(alarm, clock(), offsetMinutes) ?: 0,
         firmwareMajor = firmwareMajor,
         firmwareMinor = firmwareMinor,
@@ -78,6 +84,7 @@ class MockBand(
     fun read(uuid: UUID): ByteArray = when (uuid) {
         NudgeUuids.TIME -> (time ?: TimeSync(0, 0)).encode()
         NudgeUuids.ALARM -> alarm.encode()
+        NudgeUuids.NIGHT -> night.encode()
         NudgeUuids.STATUS -> status().encode()
         NudgeUuids.NAME -> BandName.encode(name)
         NudgeUuids.BATTERY_LEVEL -> byteArrayOf(batteryPercent.toByte())
@@ -102,6 +109,19 @@ class MockBand(
                 else {
                     alarm = cfg
                     alarmSaved = true
+                    notifyStatus(); Att.OK
+                }
+            }
+        }
+        NudgeUuids.NIGHT -> {
+            if (value.size != NightConfig.SIZE) Att.INVALID_LENGTH
+            else {
+                val cfg = runCatching { NightConfig.decode(value) }.getOrNull()
+                // Like the firmware: unknown flag bits or out-of-range values are refused.
+                if (cfg == null || cfg.validate().isNotEmpty() || value[1].toInt() and 0xFC != 0 || value[6].toInt() != 0 || value[7].toInt() != 0) Att.VALUE_NOT_ALLOWED
+                else {
+                    night = cfg
+                    nightSaved = true
                     notifyStatus(); Att.OK
                 }
             }
@@ -144,7 +164,7 @@ class MockBand(
             ControlCommand.Dismiss -> {
                 if (state == BandState.WAKING || state == BandState.WAITING_TO_REPEAT) {
                     events += LogPacket.Event(0, clock(), LogEventKind.DISMISSED)
-                    state = BandState.IDLE
+                    state = BandState.DONE
                     notifyStatus()
                 }
                 indicate(ControlResponse(cmd.opcode, ControlResult.OK))
