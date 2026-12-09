@@ -4,7 +4,8 @@
  * - Leave it in default mode as much as possible: no I2C writes means no host-mode watchdog.
  * - /CD high only while talking to it on battery; low the rest of the time (Hi-Z, 0.7 uA) and
  *   always while docked (/CD high stops charging). I2C is off in Hi-Z.
- * - I2C writes only for: a VBMON battery reading (on battery), the LS/LDO output setting for the
+ * - I2C writes only for: a VBMON battery reading (on battery, or once on the dock if the band
+ *   has no reading yet), the LS/LDO output setting for the
  *   LED supply, ship mode (later).
  */
 #include "pmic.h"
@@ -106,16 +107,48 @@ bool pmic_docked(void)
 	return gpio_pin_get_dt(&io_dock_pg) == 1; /* active low in the devicetree */
 }
 
+/* One VBMON reading (VBATREG first, so the result scales right). Caller holds the lock. */
+static int read_vbmon_mv(uint16_t *mv)
+{
+	uint8_t vbreg = 0x78, vbmon = 0;
+	int err;
+
+	err = rd(REG_VBREG, &vbreg);
+	err = err ?: wr(REG_VBMON, VBMON_READ);
+	if (!err) {
+		k_msleep(3); /* the reading takes 2 ms */
+		err = rd(REG_VBMON, &vbmon);
+	}
+	if (!err) {
+		*mv = battery_vbmon_to_mv(vbmon, battery_vbreg_to_mv(vbreg));
+		LOG_INF("battery: VBMON 0x%02x, VBATREG reg 0x%02x -> %u mV", vbmon, vbreg, *mv);
+	}
+	return err;
+}
+
 int pmic_update(void)
 {
-	uint8_t st = 0, vbreg = 0x78, vbmon = 0;
+	uint8_t st = 0;
 	bool docked = pmic_docked();
+	bool have_reading = battery_pct != BATTERY_PCT_UNKNOWN;
+	enum battery_action action;
+	uint16_t mv = 0;
 	bool cd;
 	int err;
 
 	k_mutex_lock(&pmic_lock, K_FOREVER);
 	cd = cd_high();
-	err = rd(REG_STATUS, &st);
+	/*
+	 * Retry: on some boots the charger doesn't answer the first transfers (bring-up 2026-12-08,
+	 * "battery read failed"), which used to leave the level unknown until the next refresh.
+	 */
+	for (int i = 0; i < 3; i++) {
+		err = rd(REG_STATUS, &st);
+		if (!err) {
+			break;
+		}
+		k_msleep(5);
+	}
 	charging = !err && docked && STATUS_STAT(st) == 1;
 	if (!err && docked) {
 		uint8_t fault = 0;
@@ -123,31 +156,28 @@ int pmic_update(void)
 		(void)rd(REG_FAULT, &fault);
 		LOG_INF("docked: status 0x%02x (STAT %u), faults 0x%02x", st, STATUS_STAT(st), fault);
 	}
-	/*
-	 * VBMON only on battery: a reading while charging is high (the datasheet suggests pausing
-	 * the charge), and on the dock we stay off I2C writes so the charger keeps its default mode.
-	 * Keep the last battery reading while docked.
-	 */
-	if (!err && !docked) {
-		(void)rd(REG_VBREG, &vbreg);
-		err = wr(REG_VBMON, VBMON_READ);
-		k_msleep(3); /* the reading takes 2 ms */
-		err = err ?: rd(REG_VBMON, &vbmon);
+	action = battery_plan(docked, err ? -1 : (int)STATUS_STAT(st), have_reading);
+	if (!err && action == BATTERY_READ_VBMON) {
+		for (int i = 0; i < 3; i++) {
+			err = read_vbmon_mv(&mv);
+			if (!err && mv) {
+				break;
+			}
+			k_msleep(5);
+		}
 	}
 	if (cd) {
 		cd_low();
 	}
-	if (!err && !docked) {
-		uint16_t mv = battery_vbmon_to_mv(vbmon, battery_vbreg_to_mv(vbreg));
-
-		if (mv) {
-			battery_mv = mv;
-			battery_pct = battery_mv_to_pct(mv);
-		}
-		LOG_INF("battery: VBMON 0x%02x, VBATREG reg 0x%02x -> %u mV, %u %%", vbmon, vbreg, mv,
-			battery_pct);
-	} else if (err) {
-		LOG_WRN("battery read failed (%d)", err);
+	if (err) {
+		LOG_WRN("battery read failed (%d), level %s", err,
+			have_reading ? "kept" : "still unknown");
+	} else if (action == BATTERY_FULL) {
+		battery_pct = 100;
+	} else if (action == BATTERY_READ_VBMON && mv) {
+		battery_mv = mv;
+		battery_pct = battery_mv_to_pct(mv);
+		LOG_INF("battery: %u %%%s", battery_pct, docked ? " (on the dock, rough)" : "");
 	}
 	k_mutex_unlock(&pmic_lock);
 	return err;

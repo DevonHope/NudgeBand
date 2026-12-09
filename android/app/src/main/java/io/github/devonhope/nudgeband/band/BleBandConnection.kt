@@ -130,13 +130,15 @@ class BleBandConnection(private val context: Context) : BandConnection {
         val g = gatt ?: throw BandException("Not connected")
         mtu = runCatching { op { g.requestMtu(NudgeUuids.PREFERRED_MTU) } as Int }.getOrDefault(23)
         enableNotify(NudgeUuids.STATUS, indicate = false)
+        // Read status (battery, dock) first, so it shows even if a later step fails.
+        _status.value = BandStatus.decode(read(NudgeUuids.STATUS))
         enableNotify(NudgeUuids.CONTROL, indicate = true)
         enableNotify(NudgeUuids.LOG, indicate = false)
         val now = System.currentTimeMillis()
         val offset = TimeZone.getDefault().getOffset(now) / 60_000
         write(NudgeUuids.TIME, TimeSync(now / 1000, offset).encode())
         _alarm.value = AlarmConfig.decode(read(NudgeUuids.ALARM))
-        _status.value = BandStatus.decode(read(NudgeUuids.STATUS))
+        _status.value = BandStatus.decode(read(NudgeUuids.STATUS)) // now with the clock set
     }
 
     override fun disconnect() {

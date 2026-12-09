@@ -339,7 +339,9 @@ int main(void)
 		while (k_uptime_get() >= epoch_end_ms) {
 			end_of_epoch(activity_end_epoch(&acc));
 			epoch_end_ms += EPOCH_S * 1000;
-			if (++epochs % BATTERY_EVERY_EPOCHS == 0) {
+			/* Until there is a first reading, try again every epoch (30 s). */
+			if (++epochs % BATTERY_EVERY_EPOCHS == 0 ||
+			    pmic_battery_pct() == BATTERY_PCT_UNKNOWN) {
 				battery_refresh();
 			}
 		}

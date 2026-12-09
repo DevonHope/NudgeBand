@@ -53,3 +53,14 @@ uint8_t battery_mv_to_pct(uint16_t mv)
 	}
 	return 100;
 }
+
+enum battery_action battery_plan(bool docked, int stat, bool have_reading)
+{
+	if (!docked) {
+		return BATTERY_READ_VBMON;
+	}
+	if (stat == 2) {
+		return BATTERY_FULL;
+	}
+	return have_reading ? BATTERY_KEEP : BATTERY_READ_VBMON;
+}

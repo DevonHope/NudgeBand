@@ -132,6 +132,12 @@ data class BandStatus(
 ) {
     val firmwareVersion get() = "$firmwareMajor.$firmwareMinor"
 
+    /** True when the band has a battery reading (it sends 0xFF until its first one). */
+    val batteryKnown get() = batteryPercent in 0..100
+
+    /** Battery level for display: "84 %", or "not measured yet" (never "255 %"). */
+    val batteryLabel get() = if (batteryKnown) "$batteryPercent %" else "not measured yet"
+
     fun encode(): ByteArray {
         val flags = (if (docked) 1 else 0) or (if (charging) 2 else 0) or
             (if (timeSet) 4 else 0) or (if (alarmArmed) 8 else 0) or (if (logHasData) 16 else 0)
