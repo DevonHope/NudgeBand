@@ -25,6 +25,23 @@ bool nb_alarm_cfg_valid(const struct nb_alarm_cfg *cfg)
 	       cfg->max_repeats <= 10;
 }
 
+void nb_night_cfg_default(struct nb_night_cfg *cfg)
+{
+	cfg->version = NB_NIGHT_VERSION;
+	cfg->flags = 0; /* automatic: the NB_NIGHT_AUTO_H hours before the alarm */
+	cfg->hour = 22;
+	cfg->minute = 0;
+	cfg->undock_delay_min = 15;
+	cfg->reserved[0] = cfg->reserved[1] = cfg->reserved[2] = 0;
+}
+
+bool nb_night_cfg_valid(const struct nb_night_cfg *cfg)
+{
+	return cfg->version == NB_NIGHT_VERSION &&
+	       (cfg->flags & ~(NB_NIGHT_FLAG_AT_TIME | NB_NIGHT_FLAG_UNDOCKED)) == 0 &&
+	       cfg->hour < 24 && cfg->minute < 60 && cfg->undock_delay_min <= NB_NIGHT_MAX_DELAY_MIN;
+}
+
 bool nb_name_valid(const uint8_t *buf, size_t len)
 {
 	if (len == 0 || len > NB_NAME_MAX) {

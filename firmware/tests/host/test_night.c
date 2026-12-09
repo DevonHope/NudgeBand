@@ -1,0 +1,192 @@
+/* Night start (src/night.c), docked epochs in smart wake, and the sleep log packets (src/sleeplog.c). */
+#include <string.h>
+
+#include "activity.h"
+#include "night.h"
+#include "sleeplog.h"
+#include "smartwake.h"
+#include "test.h"
+
+#define DAY   86400u
+#define BASE  (20000u * DAY)              /* a UTC midnight */
+#define ALARM (BASE + DAY + 7u * 3600u + 45u * 60u) /* 07:45 UTC the next day */
+#define WIN   (30u * 60u)
+
+static struct nb_night_cfg cfg(uint8_t flags, uint8_t h, uint8_t m, uint8_t delay)
+{
+	struct nb_night_cfg c;
+
+	nb_night_cfg_default(&c);
+	c.flags = flags;
+	c.hour = h;
+	c.minute = m;
+	c.undock_delay_min = delay;
+	return c;
+}
+
+static void test_night_start(void)
+{
+	enum night_reason why;
+	struct nb_night_cfg c;
+
+	/* Defaults are valid and automatic. */
+	nb_night_cfg_default(&c);
+	CHECK(nb_night_cfg_valid(&c));
+	CHECK(c.flags == 0);
+	c.undock_delay_min = 121;
+	CHECK(!nb_night_cfg_valid(&c));
+	c = cfg(0x04, 22, 0, 0);
+	CHECK(!nb_night_cfg_valid(&c));
+	c = cfg(0, 24, 0, 0);
+	CHECK(!nb_night_cfg_valid(&c));
+
+	/* Automatic: 9 h before the alarm. */
+	c = cfg(0, 0, 0, 0);
+	CHECK(night_start_utc(&c, ALARM, 0, WIN, 0, &why) == ALARM - 9u * 3600u);
+	CHECK(why == NIGHT_AUTO);
+
+	/* Set time 22:30 the evening before. */
+	c = cfg(NB_NIGHT_FLAG_AT_TIME, 22, 30, 0);
+	CHECK(night_start_utc(&c, ALARM, 0, WIN, 0, &why) == BASE + 22u * 3600u + 30u * 60u);
+	CHECK(why == NIGHT_AT_TIME);
+	/* After midnight (00:30) is the same night. */
+	c = cfg(NB_NIGHT_FLAG_AT_TIME, 0, 30, 0);
+	CHECK(night_start_utc(&c, ALARM, 0, WIN, 0, &why) == BASE + DAY + 30u * 60u);
+	/* Local time: UTC-5 (-300 min). Alarm 07:45 local = 12:45 UTC; start 22:00 local = 03:00 UTC. */
+	c = cfg(NB_NIGHT_FLAG_AT_TIME, 22, 0, 0);
+	CHECK(night_start_utc(&c, BASE + DAY + 12u * 3600u + 45u * 60u, -300, WIN, 0, &why) ==
+	      BASE + DAY + 3u * 3600u);
+	/* A start time more than 12 h before the alarm (18:00 for 07:45) is capped at 12 h. */
+	c = cfg(NB_NIGHT_FLAG_AT_TIME, 18, 0, 0);
+	CHECK(night_start_utc(&c, ALARM, 0, WIN, 0, &why) == ALARM - NIGHT_MAX_S);
+	/* A start time inside the window (07:30) moves to the window start. */
+	c = cfg(NB_NIGHT_FLAG_AT_TIME, 7, 30, 0);
+	CHECK(night_start_utc(&c, ALARM, 0, WIN, 0, &why) == ALARM - WIN);
+
+	/* Undocked at 23:10, 15 min delay. */
+	uint32_t undock = BASE + 23u * 3600u + 10u * 60u;
+
+	c = cfg(NB_NIGHT_FLAG_UNDOCKED, 0, 0, 15);
+	CHECK(night_start_utc(&c, ALARM, 0, WIN, undock, &why) == undock + 15u * 60u);
+	CHECK(why == NIGHT_UNDOCKED);
+	/* Still on the dock: latest start, the window. */
+	CHECK(night_start_utc(&c, ALARM, 0, WIN, 0, &why) == ALARM - WIN);
+	CHECK(why == NIGHT_AUTO);
+	/* Exact alarm (no window), still docked: the alarm time itself. */
+	CHECK(night_start_utc(&c, ALARM, 0, 0, 0, &why) == ALARM);
+	/* Off the dock since yesterday morning: only the last 12 h. */
+	CHECK(night_start_utc(&c, ALARM, 0, WIN, BASE + 8u * 3600u, &why) == ALARM - NIGHT_MAX_S);
+
+	/* Both: whichever comes first. */
+	c = cfg(NB_NIGHT_FLAG_AT_TIME | NB_NIGHT_FLAG_UNDOCKED, 23, 0, 15);
+	CHECK(night_start_utc(&c, ALARM, 0, WIN, undock, &why) == BASE + 23u * 3600u);
+	CHECK(why == NIGHT_AT_TIME);
+	CHECK(night_start_utc(&c, ALARM, 0, WIN, BASE + 22u * 3600u, &why) ==
+	      BASE + 22u * 3600u + 15u * 60u);
+	CHECK(why == NIGHT_UNDOCKED);
+	CHECK(night_start_utc(&c, ALARM, 0, WIN, 0, &why) == BASE + 23u * 3600u);
+}
+
+static struct smartwake sw;
+
+static void test_docked_epochs(void)
+{
+	struct smartwake_cfg c;
+	uint32_t t;
+
+	/* Docked epochs don't enter the night's median and never count as light sleep. */
+	smartwake_default_cfg(&c);
+	smartwake_arm(&sw, &c, 10000);
+	for (t = 30; t <= 30 * 40; t += 30) {
+		CHECK(smartwake_feed(&sw, t, ACTIVITY_NONE) == SMARTWAKE_NONE);
+	}
+	CHECK(sw.n == 0);
+	/* In the window, docked: no light sleep, but the alarm still rings. */
+	CHECK(smartwake_feed(&sw, 10000 - 60, ACTIVITY_NONE) == SMARTWAKE_NONE);
+	CHECK(smartwake_feed(&sw, 10000, ACTIVITY_NONE) == SMARTWAKE_DEADLINE);
+
+	/* Retarget keeps the night so far. */
+	smartwake_arm(&sw, &c, 10000);
+	for (t = 30; t <= 30 * 30; t += 30) {
+		(void)smartwake_feed(&sw, t, 50);
+	}
+	smartwake_retarget(&sw, 20000, 600);
+	CHECK(sw.n == 30);
+	CHECK(sw.alarm_s == 20000 && sw.cfg.window_s == 600);
+	CHECK(smartwake_feed(&sw, 10000, 50) == SMARTWAKE_NONE); /* old alarm time: nothing */
+}
+
+static struct sleeplog_night night;
+
+static uint16_t get16(const uint8_t *p)
+{
+	return (uint16_t)(p[0] | (p[1] << 8));
+}
+
+static uint32_t get32(const uint8_t *p)
+{
+	return get16(p) | ((uint32_t)get16(p + 2) << 16);
+}
+
+static void test_sleeplog(void)
+{
+	uint8_t pkt[247];
+	uint32_t cursor = 0;
+	size_t len;
+	uint16_t seq = 0, epochs_seen = 0, events_seen = 0;
+
+	sleeplog_begin(&night, 1000000);
+	for (uint16_t i = 0; i < 12; i++) {
+		CHECK(sleeplog_add_epoch(&night, (uint16_t)(i * 10)));
+	}
+	sleeplog_add_event(&night, 1000005, NB_EV_NIGHT_STARTED, 2);
+	sleeplog_add_event(&night, 1000300, NB_EV_WOKE_LIGHT, 0);
+
+	/* MTU 23: 5 epochs per DATA packet -> 5, 5, 2, then 2 EVENTs. */
+	while ((len = sleeplog_next_packet(&night, 23, &cursor, seq, pkt)) > 0) {
+		CHECK(len <= 20);
+		CHECK(get16(&pkt[1]) == seq);
+		if (pkt[0] == NB_LOG_DATA) {
+			CHECK(pkt[7] == 30);
+			CHECK(get32(&pkt[3]) == 1000000u + epochs_seen * 30u);
+			for (uint8_t j = 0; j < pkt[8]; j++) {
+				CHECK(get16(&pkt[9 + 2 * j]) == (epochs_seen + j) * 10);
+			}
+			epochs_seen += pkt[8];
+		} else {
+			CHECK(pkt[0] == NB_LOG_EVENT);
+			CHECK(len == 9);
+			events_seen++;
+		}
+		seq++;
+	}
+	CHECK(epochs_seen == 12);
+	CHECK(events_seen == 2);
+	CHECK(seq == 5);
+	CHECK(sleeplog_end_packet(seq, seq, pkt) == 5);
+	CHECK(pkt[0] == NB_LOG_END && get16(&pkt[1]) == 5 && get16(&pkt[3]) == 5);
+
+	/* Full night: no more epochs; full events: the last one is replaced, not dropped. */
+	sleeplog_begin(&night, 0);
+	for (int i = 0; i < SLEEPLOG_MAX_EPOCHS; i++) {
+		(void)sleeplog_add_epoch(&night, 1);
+	}
+	CHECK(!sleeplog_add_epoch(&night, 1));
+	for (int i = 0; i < SLEEPLOG_MAX_EVENTS + 3; i++) {
+		sleeplog_add_event(&night, (uint32_t)i, NB_EV_DOCKED, 0);
+	}
+	CHECK(night.n_events == SLEEPLOG_MAX_EVENTS);
+	CHECK(night.events[SLEEPLOG_MAX_EVENTS - 1].utc == SLEEPLOG_MAX_EVENTS + 2);
+
+	/* MTU 247: one DATA packet holds 117 epochs. */
+	cursor = 0;
+	len = sleeplog_next_packet(&night, 247, &cursor, 0, pkt);
+	CHECK(pkt[8] == 117 && len == 9 + 234 && cursor == 117);
+}
+
+void test_night(void)
+{
+	test_night_start();
+	test_docked_epochs();
+	test_sleeplog();
+}

@@ -21,6 +21,7 @@
 #define NB_UUID_LOG      0x0006
 #define NB_UUID_NAME     0x0007
 #define NB_UUID_MOTION   0x0008
+#define NB_UUID_NIGHT    0x0009
 
 /* Motion stream (debug): u8 count, then count x (i16 x, i16 y, i16 z) in mg. */
 #define NB_MOTION_MAX_SAMPLES 3 /* fits the default ATT MTU of 23 */
@@ -53,12 +54,32 @@ struct NB_PACKED nb_alarm_cfg {
 	uint8_t max_repeats;
 };
 
+/*
+ * Night settings (0x0009, fw 0.10+): when tracking for the night starts. With neither flag set,
+ * the night is the NB_NIGHT_AUTO_H hours before the alarm. With both, whichever comes first.
+ */
+#define NB_NIGHT_VERSION       1
+#define NB_NIGHT_FLAG_AT_TIME  0x01 /* start at hour:minute (local) before the alarm */
+#define NB_NIGHT_FLAG_UNDOCKED 0x02 /* start undock_delay_min after the band leaves the dock */
+#define NB_NIGHT_AUTO_H        9
+#define NB_NIGHT_MAX_DELAY_MIN 120
+
+struct NB_PACKED nb_night_cfg {
+	uint8_t version;
+	uint8_t flags;
+	uint8_t hour; /* local */
+	uint8_t minute;
+	uint8_t undock_delay_min;
+	uint8_t reserved[3];
+};
+
 enum nb_state {
 	NB_STATE_IDLE = 0,
 	NB_STATE_TRACKING = 1,
 	NB_STATE_IN_WINDOW = 2,
 	NB_STATE_WAKING = 3,
 	NB_STATE_WAIT_REPEAT = 4,
+	NB_STATE_WAIT_NIGHT = 5, /* alarm set, tonight's tracking not started yet (fw 0.10+) */
 };
 
 #define NB_STATUS_VERSION      1
@@ -68,6 +89,8 @@ enum nb_state {
 #define NB_FLAG_ALARM_ARMED    0x08
 #define NB_FLAG_LOG_HAS_DATA   0x10
 #define NB_FLAG_ALARM_SAVED    0x20 /* the alarm was set by the app (kept in flash), not the default */
+#define NB_FLAG_NIGHT_SAVED    0x40 /* night settings set by the app (kept in flash), fw 0.10+ */
+#define NB_FLAG_NIGHT_STARTED  0x80 /* tonight's tracking has started, fw 0.10+ */
 
 /*
  * Advertising: manufacturer data (company 0xFFFF, the "no company" test id) "N", flags.
@@ -141,6 +164,18 @@ struct NB_PACKED nb_log_event {
 	uint8_t arg;
 };
 
+/* Sleep log EVENT codes */
+enum nb_log_event_code {
+	NB_EV_WINDOW_STARTED = 1,
+	NB_EV_WOKE_LIGHT = 2,
+	NB_EV_WOKE_DEADLINE = 3,
+	NB_EV_DISMISSED = 4,
+	NB_EV_DOCKED = 5,
+	NB_EV_UNDOCKED = 6,
+	NB_EV_EXACT_ALARM = 7,
+	NB_EV_NIGHT_STARTED = 8, /* arg: 1 at the set time, 2 after undocking, 3 automatic */
+};
+
 struct NB_PACKED nb_log_end {
 	uint8_t type;
 	uint16_t seq;
@@ -150,6 +185,7 @@ struct NB_PACKED nb_log_end {
 _Static_assert(sizeof(struct nb_time) == 8, "Time is 8 bytes");
 _Static_assert(sizeof(struct nb_alarm_cfg) == 12, "Alarm config is 12 bytes");
 _Static_assert(sizeof(struct nb_status) == 18, "Status is 18 bytes");
+_Static_assert(sizeof(struct nb_night_cfg) == 8, "Night settings are 8 bytes");
 _Static_assert(sizeof(struct nb_log_data_hdr) == 9, "Log DATA header is 9 bytes");
 _Static_assert(sizeof(struct nb_log_event) == 9, "Log EVENT is 9 bytes");
 _Static_assert(sizeof(struct nb_log_end) == 5, "Log END is 5 bytes");
@@ -159,6 +195,9 @@ void nb_alarm_cfg_default(struct nb_alarm_cfg *cfg);
 
 /* True if every field is in range (the band answers ATT 0x13 otherwise). */
 bool nb_alarm_cfg_valid(const struct nb_alarm_cfg *cfg);
+
+void nb_night_cfg_default(struct nb_night_cfg *cfg);
+bool nb_night_cfg_valid(const struct nb_night_cfg *cfg);
 
 /* True if buf is a usable band name: 1 to NB_NAME_MAX bytes of valid UTF-8, no control characters. */
 bool nb_name_valid(const uint8_t *buf, size_t len);

@@ -8,7 +8,7 @@
 #include "protocol.h"
 
 #define FW_MAJOR 0
-#define FW_MINOR 9
+#define FW_MINOR 10
 
 /* UTC now, or 0 if the phone has not set the time since power-up. */
 uint32_t band_now_utc(void);
@@ -20,6 +20,13 @@ void band_get_alarm(struct nb_alarm_cfg *cfg);
 void band_set_alarm(const struct nb_alarm_cfg *cfg); /* already validated */
 
 void band_get_status(struct nb_status *st);
+
+/* Night settings: when tonight's tracking starts (kept in flash). */
+void band_get_night(struct nb_night_cfg *cfg);
+void band_set_night(const struct nb_night_cfg *cfg); /* already validated */
+
+/* LOG_CLEAR: forget every stored night. */
+void band_log_clear(void);
 
 enum nb_cp_result band_test_buzz(uint8_t intensity, uint8_t seconds);
 void band_stop_buzz(void);

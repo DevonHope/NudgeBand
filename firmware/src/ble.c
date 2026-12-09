@@ -14,12 +14,14 @@
 #include <zephyr/settings/settings.h>
 
 #include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
 #include "activity.h"
 #include "band.h"
 #include "protocol.h"
+#include "sleeplog_store.h"
 
 LOG_MODULE_REGISTER(ble, LOG_LEVEL_INF);
 
@@ -34,6 +36,7 @@ static const struct bt_uuid_128 uuid_control = BT_UUID_INIT_128(NB_UUID(NB_UUID_
 static const struct bt_uuid_128 uuid_log = BT_UUID_INIT_128(NB_UUID(NB_UUID_LOG));
 static const struct bt_uuid_128 uuid_name = BT_UUID_INIT_128(NB_UUID(NB_UUID_NAME));
 static const struct bt_uuid_128 uuid_motion = BT_UUID_INIT_128(NB_UUID(NB_UUID_MOTION));
+static const struct bt_uuid_128 uuid_night = BT_UUID_INIT_128(NB_UUID(NB_UUID_NIGHT));
 
 static bool status_notify;
 static bool control_indicate;
@@ -116,10 +119,39 @@ static void control_ccc(const struct bt_gatt_attr *attr, uint16_t value)
 static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 			     const void *buf, uint16_t len, uint16_t offset, uint8_t flags);
 
+static bool log_notify;
+
 static void log_ccc(const struct bt_gatt_attr *attr, uint16_t value)
 {
 	ARG_UNUSED(attr);
-	ARG_UNUSED(value);
+	log_notify = (value == BT_GATT_CCC_NOTIFY);
+}
+
+/* --- Night settings --- */
+
+static ssize_t read_night(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+			  uint16_t len, uint16_t offset)
+{
+	struct nb_night_cfg c;
+
+	band_get_night(&c);
+	return bt_gatt_attr_read(conn, attr, buf, len, offset, &c, sizeof(c));
+}
+
+static ssize_t write_night(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *buf,
+			   uint16_t len, uint16_t offset, uint8_t flags)
+{
+	struct nb_night_cfg c;
+
+	if (offset != 0 || len != sizeof(c)) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+	}
+	memcpy(&c, buf, sizeof(c));
+	if (!nb_night_cfg_valid(&c)) {
+		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+	}
+	band_set_night(&c);
+	return len;
 }
 
 /* --- Band name --- */
@@ -218,11 +250,15 @@ BT_GATT_SERVICE_DEFINE(nb_svc,
 	BT_GATT_CHARACTERISTIC(&uuid_motion.uuid, BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL, NULL,
 			       NULL),
 	BT_GATT_CCC(motion_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
+	BT_GATT_CHARACTERISTIC(&uuid_night.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
+			       BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT, read_night,
+			       write_night, NULL),
 );
 
 /* Attribute indexes in nb_svc.attrs (value attributes) */
 #define ATTR_STATUS  6
 #define ATTR_CONTROL 9
+#define ATTR_LOG     12
 #define ATTR_MOTION  17
 
 static struct bt_gatt_indicate_params ind_params;
@@ -241,6 +277,90 @@ static void respond(struct bt_conn *conn, uint8_t opcode, enum nb_cp_result resu
 	ind_params.data = ind_buf;
 	ind_params.len = sizeof(ind_buf);
 	(void)bt_gatt_indicate(conn, &ind_params);
+}
+
+/*
+ * LOG_READ: the control point answers OK at once; a thread of its own then sends every stored
+ * night as Sleep log notifications (DATA, EVENT), then END. Notifications wait for free buffers,
+ * so a 7-night download (about 14 KB) takes a few seconds and never drops a packet.
+ */
+static atomic_t log_busy;
+static struct bt_conn *log_conn;
+static uint32_t log_from;
+static uint16_t log_seq;
+static bool log_failed;
+static K_SEM_DEFINE(log_go, 0, 1);
+
+static int log_send(const uint8_t *pkt, size_t len)
+{
+	for (int tries = 0; tries < 200; tries++) {
+		int err = bt_gatt_notify(log_conn, &nb_svc.attrs[ATTR_LOG], pkt, len);
+
+		if (err != -ENOMEM) {
+			return err;
+		}
+		k_sleep(K_MSEC(10)); /* no free buffer: wait for the radio to send some */
+	}
+	return -ENOMEM;
+}
+
+static void log_send_night(const struct sleeplog_night *night, void *ctx)
+{
+	uint8_t pkt[247];
+	uint16_t mtu = MIN(bt_gatt_get_mtu(log_conn), sizeof(pkt) + 3);
+	uint32_t cursor = 0;
+	size_t len;
+
+	ARG_UNUSED(ctx);
+	while (!log_failed && (len = sleeplog_next_packet(night, mtu, &cursor, log_seq, pkt)) > 0) {
+		if (log_send(pkt, len)) {
+			log_failed = true;
+			return;
+		}
+		log_seq++;
+	}
+}
+
+static void log_thread(void *a, void *b, void *c)
+{
+	ARG_UNUSED(a);
+	ARG_UNUSED(b);
+	ARG_UNUSED(c);
+	for (;;) {
+		uint8_t end[sizeof(struct nb_log_end)];
+
+		k_sem_take(&log_go, K_FOREVER);
+		log_seq = 0;
+		log_failed = false;
+		int nights = sleeplog_store_for_each(log_from, log_send_night, NULL);
+
+		if (!log_failed) {
+			size_t len = sleeplog_end_packet(log_seq, log_seq, end);
+
+			log_failed = log_send(end, len) != 0;
+		}
+		LOG_INF("log read: %d nights, %u packets%s", nights, log_seq,
+			log_failed ? ", stopped (link lost?)" : "");
+		bt_conn_unref(log_conn);
+		log_conn = NULL;
+		atomic_set(&log_busy, 0);
+	}
+}
+
+K_THREAD_DEFINE(log_tid, 2048, log_thread, NULL, NULL, NULL, 7, 0, 0);
+
+static enum nb_cp_result log_read_start(struct bt_conn *conn, uint32_t from_utc)
+{
+	if (!log_notify) {
+		return NB_CP_NOT_READY; /* the app must turn on Sleep log notifications first */
+	}
+	if (!atomic_cas(&log_busy, 0, 1)) {
+		return NB_CP_BUSY;
+	}
+	log_conn = bt_conn_ref(conn);
+	log_from = from_utc;
+	k_sem_give(&log_go);
+	return NB_CP_OK;
 }
 
 static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *attr,
@@ -268,8 +388,15 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
 	case NB_CP_TEST_ALARM:
 		r = (len == 2) ? band_test_alarm(p[1]) : NB_CP_INVALID;
 		break;
-	case NB_CP_LOG_READ:  /* TODO.md 4.4 */
-	case NB_CP_LOG_CLEAR: /* TODO.md 4.4 */
+	case NB_CP_LOG_READ:
+		r = (len == 5) ? log_read_start(conn, sys_get_le32(&p[1])) : NB_CP_INVALID;
+		break;
+	case NB_CP_LOG_CLEAR:
+		r = atomic_get(&log_busy) ? NB_CP_BUSY : NB_CP_OK;
+		if (r == NB_CP_OK) {
+			band_log_clear();
+		}
+		break;
 	default:
 		r = NB_CP_UNSUPPORTED;
 		break;

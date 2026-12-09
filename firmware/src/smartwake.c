@@ -1,5 +1,7 @@
 #include "smartwake.h"
 
+#include "activity.h"
+
 #include <string.h>
 
 void smartwake_default_cfg(struct smartwake_cfg *cfg)
@@ -31,6 +33,12 @@ void smartwake_arm(struct smartwake *sw, const struct smartwake_cfg *cfg, uint32
 	sw->armed = true;
 	sw->n = 0;
 	sw->fed = 0;
+}
+
+void smartwake_retarget(struct smartwake *sw, uint32_t alarm_s, uint32_t window_s)
+{
+	sw->alarm_s = alarm_s;
+	sw->cfg.window_s = window_s;
 }
 
 void smartwake_disarm(struct smartwake *sw)
@@ -86,6 +94,11 @@ enum smartwake_result smartwake_feed(struct smartwake *sw, uint32_t now_s, uint1
 
 	if (!sw->armed) {
 		return SMARTWAKE_NONE;
+	}
+
+	if (activity == ACTIVITY_NONE) {
+		/* No data (on the dock): not part of the night, but the alarm still rings on time. */
+		return now_s >= sw->alarm_s ? SMARTWAKE_DEADLINE : SMARTWAKE_NONE;
 	}
 
 	/* Threshold from the night before this epoch, so a burst can't raise its own bar. */

@@ -18,10 +18,13 @@ target_sources(app PRIVATE
 	src/charge_led.c
 	src/pmic.c
 	src/ble.c
+	src/sleeplog_store.c
 	# hardware-independent, also built by tests/host
 	src/activity.c
 	src/smartwake.c
 	src/alarm.c
 	src/protocol.c
 	src/battery.c
+	src/night.c
+	src/sleeplog.c
 )
