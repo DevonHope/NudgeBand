@@ -19,6 +19,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.ParcelUuid
+import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.devonhope.nudgeband.protocol.AlarmConfig
 import io.github.devonhope.nudgeband.protocol.BandName
@@ -30,6 +31,7 @@ import io.github.devonhope.nudgeband.protocol.LogAssembler
 import io.github.devonhope.nudgeband.protocol.NudgeUuids
 import io.github.devonhope.nudgeband.protocol.SleepLog
 import io.github.devonhope.nudgeband.protocol.TimeSync
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
@@ -128,12 +130,18 @@ class BleBandConnection(private val context: Context) : BandConnection {
                 return
             } catch (e: Exception) {
                 closeGatt()
+                if (e is CancellationException && e !is TimeoutCancellationException) {
+                    _link.value = LinkState.Disconnected // stopped by the app (e.g. auto-reconnect paused)
+                    throw e
+                }
                 val status = (e as? GattStatusException)?.status
+                Log.w(TAG, "connect attempt $attempt failed: status=$status bond=${device.bondState} ${e.javaClass.simpleName}: ${e.message}")
                 when {
                     // The phone still has a bond the band no longer knows (band erased or
                     // reflashed): drop the phone's side and pair again, once.
                     !clearedBond && device.bondState == BluetoothDevice.BOND_BONDED && isAuthFailure(e) -> {
                         clearedBond = true
+                        Log.w(TAG, "stale bond on the phone: removing it and pairing again")
                         if (!removeBond(device)) fail("Forget the band in Android's Bluetooth settings, then connect again")
                         delay(1_500)
                     }
@@ -171,7 +179,9 @@ class BleBandConnection(private val context: Context) : BandConnection {
         } finally {
             connectWait = null
         }
+        Log.i(TAG, "connected, bond state ${device.bondState}")
         ensureBonded(device)
+        Log.i(TAG, "bonded; refreshing GATT cache and discovering services")
         val g = gatt ?: throw BandException("Not connected")
         // The band's services change between firmware versions; don't trust Android's cache.
         refreshCache(g)
@@ -181,6 +191,7 @@ class BleBandConnection(private val context: Context) : BandConnection {
         try {
             if (!g.discoverServices()) throw BandException("Bluetooth refused to look up services")
             withTimeout(15_000) { services.await() }
+            Log.i(TAG, "services found")
         } finally {
             servicesWait = null
         }
@@ -217,9 +228,14 @@ class BleBandConnection(private val context: Context) : BandConnection {
         }
     }
 
+    /**
+     * Only a link the band drops for a key problem means the phone's bond is stale. An operation
+     * that fails with "insufficient authentication/encryption" can just be racing the encryption
+     * of a good bond, so removing the bond then (as 0.8 did) could break a working pairing.
+     */
     private fun isAuthFailure(e: Exception): Boolean {
-        val status = (e as? GattStatusException)?.status ?: return false
-        return status in AUTH_STATUSES
+        val g = e as? GattStatusException ?: return false
+        return g.linkLost && g.status in STALE_BOND_LINK_STATUSES
     }
 
     /** Hidden but long-standing API (BluetoothDevice.removeBond); false if it's not reachable. */
@@ -426,6 +442,7 @@ class BleBandConnection(private val context: Context) : BandConnection {
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            Log.i(TAG, "connection state $newState, status $status")
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                 connectWait?.complete(Unit)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
@@ -484,14 +501,15 @@ class BleBandConnection(private val context: Context) : BandConnection {
     }
 
     private companion object {
+        const val TAG = "NudgeBand"
         const val MAX_ATTEMPTS = 3
-        /** 133 generic GATT error, 0x08 supervision timeout, 0x3E connection failed to be established. */
-        val RETRY_STATUSES = setOf(133, 0x08, 0x3E, 0x22)
-        /** 0x05 auth failure / insufficient authentication, 0x06 key missing, 0x0F insufficient encryption,
-         *  0x3D MIC failure, 137 GATT_AUTH_FAIL. */
+        /** 133 generic GATT error, 0x08 supervision timeout, 0x3E connection failed to be established,
+         *  0x22 LMP response timeout; 0x05 / 0x0F / 137 an operation beat the link's encryption. */
+        val RETRY_STATUSES = setOf(133, 0x08, 0x3E, 0x22, 0x05, 0x0F, 137)
         /** The link dropped while connecting: 0x13 band ended it (seen on the first connect after an
          *  app reinstall, 2026-12-09), 0x16 this phone ended it, 0x00 no reason given. */
         val LINK_RETRY_STATUSES = setOf(0x13, 0x16, 0x00)
-        val AUTH_STATUSES = setOf(0x05, 0x06, 0x0F, 0x3D, 137)
+        /** Link dropped with 0x05 authentication failure, 0x06 PIN or key missing, 0x3D MIC failure. */
+        val STALE_BOND_LINK_STATUSES = setOf(0x05, 0x06, 0x3D)
     }
 }

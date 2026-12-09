@@ -34,7 +34,11 @@ tested now.
 - The app waits for pairing to finish before its first write (one Android prompt), clears
   Android's cached service table on each connect (the table changes between firmware versions),
   and if the phone's bond is stale (band erased or reflashed) it removes it and pairs again once.
-  It retries a connect that fails with GATT error 133 up to 3 times.
+  It retries a connect that fails with GATT error 133 up to 3 times. It only treats the phone's
+  bond as stale when the band drops the link for a key problem (0x05, 0x06, 0x3D), never because
+  one operation raced the link's encryption.
+- While the app is on screen it reconnects to the saved band by itself (on open, on return, and
+  after a drop), retrying every 3 s doubling up to 30 s, until the user taps Disconnect.
 
 ## Services
 

@@ -51,6 +51,7 @@ fun BandScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
     val bandName by connection.bandName.collectAsStateWithLifecycle()
     val useSim by vm.useSimulator.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
+    val autoReconnecting by vm.autoReconnecting.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -95,6 +96,13 @@ fun BandScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
             else -> Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Not connected", style = MaterialTheme.typography.titleMedium)
+                    if (autoReconnecting && vm.savedBandName != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Looking for ${vm.savedBandName}. Keep the band nearby.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     if (l is LinkState.Failed) {
                         Text(l.message, color = MaterialTheme.colorScheme.error)
                     }

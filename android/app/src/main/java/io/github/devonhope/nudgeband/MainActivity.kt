@@ -31,6 +31,7 @@ import io.github.devonhope.nudgeband.ui.AlarmScreen
 import io.github.devonhope.nudgeband.ui.BandScreen
 import io.github.devonhope.nudgeband.ui.NudgeTheme
 import io.github.devonhope.nudgeband.ui.SleepScreen
+import io.github.devonhope.nudgeband.ui.hasBluetoothPermissions
 
 class MainActivity : ComponentActivity() {
     private val vm: BandViewModel by viewModels()
@@ -39,6 +40,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { NudgeTheme { NudgeApp(vm) } }
+    }
+
+    // Reconnect to the saved band whenever the app is on screen; pause in the background.
+    override fun onStart() {
+        super.onStart()
+        vm.onAppForeground(hasBluetoothPermissions(this))
+    }
+
+    override fun onStop() {
+        vm.onAppBackground()
+        super.onStop()
     }
 }
 
