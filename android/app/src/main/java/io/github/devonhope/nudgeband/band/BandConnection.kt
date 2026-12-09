@@ -48,4 +48,7 @@ interface BandConnection {
     fun close()
 }
 
-class BandException(message: String) : Exception(message)
+open class BandException(message: String) : Exception(message)
+
+/** A Bluetooth failure with Android's GATT / HCI status code (133 = generic GATT error). */
+class GattStatusException(val status: Int, message: String, val linkLost: Boolean = false) : BandException(message)

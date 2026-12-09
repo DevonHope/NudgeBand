@@ -13,9 +13,13 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.ParcelUuid
+import androidx.core.content.ContextCompat
 import io.github.devonhope.nudgeband.protocol.AlarmConfig
 import io.github.devonhope.nudgeband.protocol.BandName
 import io.github.devonhope.nudgeband.protocol.BandStatus
@@ -28,6 +32,7 @@ import io.github.devonhope.nudgeband.protocol.SleepLog
 import io.github.devonhope.nudgeband.protocol.TimeSync
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -66,6 +71,7 @@ class BleBandConnection(private val context: Context) : BandConnection {
     private val opLock = Mutex()
     private var pendingOp: CompletableDeferred<Any>? = null
     private var connectWait: CompletableDeferred<Unit>? = null
+    private var servicesWait: CompletableDeferred<Unit>? = null
     private var pendingControl: CompletableDeferred<ControlResponse>? = null
     private var assembler: LogAssembler? = null
     private var logDone: CompletableDeferred<Unit>? = null
@@ -111,21 +117,119 @@ class BleBandConnection(private val context: Context) : BandConnection {
         val device: BluetoothDevice = adapter?.getRemoteDevice(band.address)
             ?: throw BandException("Bluetooth is not available")
         _link.value = LinkState.Connecting(band.name)
-        val wait = CompletableDeferred<Unit>()
-        connectWait = wait
-        gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+        var clearedBond = false
+        var attempt = 0
+        while (true) {
+            attempt++
+            try {
+                connectOnce(device)
+                setUp()
+                _link.value = LinkState.Connected(band.name, band.address)
+                return
+            } catch (e: Exception) {
+                closeGatt()
+                val status = (e as? GattStatusException)?.status
+                when {
+                    // The phone still has a bond the band no longer knows (band erased or
+                    // reflashed): drop the phone's side and pair again, once.
+                    !clearedBond && device.bondState == BluetoothDevice.BOND_BONDED && isAuthFailure(e) -> {
+                        clearedBond = true
+                        if (!removeBond(device)) fail("Forget the band in Android's Bluetooth settings, then connect again")
+                        delay(1_500)
+                    }
+                    // 133 and friends are usually a busy radio or a stale link: try again.
+                    attempt < MAX_ATTEMPTS && (
+                        status in RETRY_STATUSES || e is TimeoutCancellationException ||
+                            ((e as? GattStatusException)?.linkLost == true && status in LINK_RETRY_STATUSES)
+                        ) ->
+                        delay(800L * attempt)
+                    else -> fail(
+                        when {
+                            e is TimeoutCancellationException -> "Band did not answer"
+                            status == 133 -> "Couldn't connect (Bluetooth error 133). Move closer and try again."
+                            else -> e.message ?: "Connect failed"
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    private fun fail(message: String): Nothing {
+        _link.value = LinkState.Failed(message)
+        throw BandException(message)
+    }
+
+    /** Connect, pair if needed (one Android prompt), then find the services from a fresh cache. */
+    private suspend fun connectOnce(device: BluetoothDevice) {
+        val connected = CompletableDeferred<Unit>()
+        connectWait = connected
         try {
-            withTimeout(20_000) { wait.await() }
-            setUp()
-            _link.value = LinkState.Connected(band.name, band.address)
-        } catch (e: Exception) {
-            closeGatt()
-            val message = if (e is TimeoutCancellationException) "Band did not answer" else (e.message ?: "Connect failed")
-            _link.value = LinkState.Failed(message)
-            throw BandException(message)
+            gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+                ?: throw BandException("Bluetooth refused to connect")
+            withTimeout(20_000) { connected.await() }
         } finally {
             connectWait = null
         }
+        ensureBonded(device)
+        val g = gatt ?: throw BandException("Not connected")
+        // The band's services change between firmware versions; don't trust Android's cache.
+        refreshCache(g)
+        delay(300)
+        val services = CompletableDeferred<Unit>()
+        servicesWait = services
+        try {
+            if (!g.discoverServices()) throw BandException("Bluetooth refused to look up services")
+            withTimeout(15_000) { services.await() }
+        } finally {
+            servicesWait = null
+        }
+    }
+
+    /**
+     * The band asks for encryption as soon as it connects. Wait here for that pairing (or start it)
+     * so the app never writes before it's done, which is what caused a second pairing prompt.
+     */
+    private suspend fun ensureBonded(device: BluetoothDevice) {
+        if (device.bondState == BluetoothDevice.BOND_BONDED) return
+        val result = CompletableDeferred<Boolean>()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                @Suppress("DEPRECATION")
+                val d: BluetoothDevice? = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                if (d?.address != device.address) return
+                when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)) {
+                    BluetoothDevice.BOND_BONDED -> result.complete(true)
+                    BluetoothDevice.BOND_NONE -> result.complete(false)
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            context, receiver, IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED,
+        )
+        try {
+            if (device.bondState == BluetoothDevice.BOND_BONDED) return
+            if (device.bondState == BluetoothDevice.BOND_NONE) device.createBond()
+            val ok = withTimeout(60_000) { result.await() }
+            if (!ok) throw BandException("Pairing was cancelled or failed. Tap the band again to retry.")
+        } finally {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
+    private fun isAuthFailure(e: Exception): Boolean {
+        val status = (e as? GattStatusException)?.status ?: return false
+        return status in AUTH_STATUSES
+    }
+
+    /** Hidden but long-standing API (BluetoothDevice.removeBond); false if it's not reachable. */
+    private fun removeBond(device: BluetoothDevice): Boolean = runCatching {
+        device.javaClass.getMethod("removeBond").invoke(device) as Boolean
+    }.getOrDefault(false)
+
+    /** Hidden API BluetoothGatt.refresh(): clears Android's cached copy of the band's services. */
+    private fun refreshCache(g: BluetoothGatt) {
+        runCatching { g.javaClass.getMethod("refresh").invoke(g) }
     }
 
     /** After services are found: bigger MTU, turn on notifications, set the clock, read state. */
@@ -158,6 +262,7 @@ class BleBandConnection(private val context: Context) : BandConnection {
         _alarm.value = null
         _bandName.value = null
         pendingOp?.completeExceptionally(BandException("Disconnected"))
+        servicesWait?.completeExceptionally(BandException("Disconnected"))
         pendingControl?.completeExceptionally(BandException("Disconnected"))
         logDone?.completeExceptionally(BandException("Disconnected"))
     }
@@ -171,13 +276,33 @@ class BleBandConnection(private val context: Context) : BandConnection {
 
     override suspend fun writeAlarm(config: AlarmConfig) {
         write(NudgeUuids.ALARM, config.encode())
-        _alarm.value = config
+        // Read it back so "saved" means the band really holds it.
+        val back = AlarmConfig.decode(read(NudgeUuids.ALARM))
+        _alarm.value = back
+        if (back != config) throw BandException("The band didn't keep the alarm. Try saving again.")
+        _status.value = BandStatus.decode(read(NudgeUuids.STATUS))
     }
 
     override suspend fun writeName(name: String) {
         if (!hasCharacteristic(NudgeUuids.NAME)) throw BandException("Update the band's firmware (0.7+) to rename it")
         write(NudgeUuids.NAME, BandName.encode(name))
         _bandName.value = name.trim()
+        aliasUpdated = setAlias(name.trim())
+    }
+
+    /** True if Android's Bluetooth settings also show the new name (see [setAlias]). */
+    var aliasUpdated = false
+        private set
+
+    /**
+     * Android keeps its own name for a paired device and doesn't refresh it from the band. On
+     * Android 12+ the app may set that name (alias); some phones only allow it for companion apps,
+     * so this is best effort and the settings name otherwise updates on the next pairing.
+     */
+    private fun setAlias(name: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        val device = gatt?.device ?: return false
+        return runCatching { device.setAlias(name) == BluetoothStatusCodes.SUCCESS }.getOrDefault(false)
     }
 
     override suspend fun command(cmd: ControlCommand): ControlResult {
@@ -274,7 +399,7 @@ class BleBandConnection(private val context: Context) : BandConnection {
     private fun finishOp(status: Int, result: Any) {
         val p = pendingOp ?: return
         if (status == BluetoothGatt.GATT_SUCCESS) p.complete(result)
-        else p.completeExceptionally(BandException(gattError(status)))
+        else p.completeExceptionally(GattStatusException(status, gattError(status)))
     }
 
     private fun gattError(status: Int) = when (status) {
@@ -302,9 +427,12 @@ class BleBandConnection(private val context: Context) : BandConnection {
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
-                g.discoverServices()
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                connectWait?.completeExceptionally(BandException("Connection lost (status $status)"))
+                connectWait?.complete(Unit)
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
+                val e = GattStatusException(status, "Connection lost (status $status)", linkLost = true)
+                connectWait?.completeExceptionally(e)
+                servicesWait?.completeExceptionally(e)
+                pendingOp?.completeExceptionally(e)
                 if (_link.value is LinkState.Connected) {
                     closeGatt()
                     _link.value = LinkState.Failed("Band disconnected")
@@ -314,10 +442,17 @@ class BleBandConnection(private val context: Context) : BandConnection {
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
             if (status == BluetoothGatt.GATT_SUCCESS && g.getService(NudgeUuids.SERVICE) != null) {
-                connectWait?.complete(Unit)
+                servicesWait?.complete(Unit)
+            } else if (status != BluetoothGatt.GATT_SUCCESS) {
+                servicesWait?.completeExceptionally(GattStatusException(status, "Service lookup failed (status $status)"))
             } else {
-                connectWait?.completeExceptionally(BandException("This device is not a NudgeBand"))
+                servicesWait?.completeExceptionally(BandException("This device is not a NudgeBand"))
             }
+        }
+
+        // The band's GATT table changed (new firmware): look the services up again.
+        override fun onServiceChanged(g: BluetoothGatt) {
+            if (servicesWait == null) g.discoverServices()
         }
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) = finishOp(status, mtu)
@@ -346,5 +481,17 @@ class BleBandConnection(private val context: Context) : BandConnection {
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) onValue(c.uuid, c.value ?: ByteArray(0))
         }
+    }
+
+    private companion object {
+        const val MAX_ATTEMPTS = 3
+        /** 133 generic GATT error, 0x08 supervision timeout, 0x3E connection failed to be established. */
+        val RETRY_STATUSES = setOf(133, 0x08, 0x3E, 0x22)
+        /** 0x05 auth failure / insufficient authentication, 0x06 key missing, 0x0F insufficient encryption,
+         *  0x3D MIC failure, 137 GATT_AUTH_FAIL. */
+        /** The link dropped while connecting: 0x13 band ended it (seen on the first connect after an
+         *  app reinstall, 2026-12-09), 0x16 this phone ended it, 0x00 no reason given. */
+        val LINK_RETRY_STATUSES = setOf(0x13, 0x16, 0x00)
+        val AUTH_STATUSES = setOf(0x05, 0x06, 0x0F, 0x3D, 137)
     }
 }

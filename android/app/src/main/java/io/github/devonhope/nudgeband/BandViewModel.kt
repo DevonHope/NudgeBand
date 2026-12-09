@@ -138,10 +138,13 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     fun disconnect() = _connection.value.disconnect()
 
     /** Renames the connected band; the band keeps the name and advertises it. */
-    fun renameBand(name: String) = run("Band renamed to ${name.trim()}") {
+    fun renameBand(name: String) = run(null) {
         val c = _connection.value
         c.writeName(name)
         if (!c.isSimulated) prefs.edit().putString(KEY_NAME, name.trim()).apply()
+        val alias = (c as? BleBandConnection)?.aliasUpdated ?: true
+        _message.value = "Band renamed to ${name.trim()}" +
+            if (alias) "" else ". Android's Bluetooth settings keep the old name until the band is paired again."
     }
 
     /** Saves in the app, then on the band if connected; otherwise it goes on the next connect. */
