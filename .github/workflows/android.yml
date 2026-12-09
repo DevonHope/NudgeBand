@@ -12,6 +12,16 @@ on:
       - "docs/ble-protocol.md"
       - ".github/workflows/android.yml"
   workflow_dispatch:
+  workflow_call: # used by release.yml
+    secrets:
+      SIGNING_KEY: # base64 of the release keystore (.jks)
+        required: false
+      KEY_ALIAS:
+        required: false
+      KEYSTORE_PASSWORD:
+        required: false
+      KEY_PASSWORD:
+        required: false
 
 permissions:
   contents: read
@@ -31,6 +41,16 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+      # Tagged releases: the app's version comes from the tag (v0.7.0 -> 0.7.0), so its updater
+      # can tell which release it is. Other builds stay 0.1.0.
+      - name: Version from the tag
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          echo "NUDGEBAND_VERSION_NAME=${TAG#v}" >> "$GITHUB_ENV"
+          echo "NUDGEBAND_VERSION_CODE=$((100 + RUN_NUMBER))" >> "$GITHUB_ENV"
       - name: Unit tests (protocol and app)
         run: ./gradlew --no-daemon :protocol:test :app:testDebugUnitTest
       - name: Lint
@@ -44,6 +64,31 @@ jobs:
         with:
           name: nudgeband-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+      # Tagged releases: a release APK signed with the project key, so in-app updates install
+      # over each other. Skipped when the signing secrets aren't set up.
+      - name: Build signed release APK
+        if: github.ref_type == 'tag'
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          NUDGEBAND_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          NUDGEBAND_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          NUDGEBAND_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::warning::No SIGNING_KEY secret: the release gets the debug APK only"
+            exit 0
+          fi
+          export NUDGEBAND_KEYSTORE="$RUNNER_TEMP/release.jks"
+          printf '%s' "$SIGNING_KEY" | base64 -d > "$NUDGEBAND_KEYSTORE"
+          ./gradlew --no-daemon :app:assembleRelease
+          rm -f "$NUDGEBAND_KEYSTORE"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.ref_type == 'tag'
+        with:
+          name: nudgeband-release-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

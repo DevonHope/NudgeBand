@@ -2,9 +2,12 @@
  * NudgeBand firmware: track movement all night, wake the wearer gently in light sleep inside the
  * window before the alarm. Status of every part: ../TODO.md.
  */
+#include <string.h>
+
 #include <zephyr/kernel.h>
 #include <zephyr/bluetooth/services/bas.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/settings/settings.h>
 
 #include "accel.h"
 #include "activity.h"
@@ -33,6 +36,7 @@ static int16_t tz_offset_min;
 static bool time_set;
 
 static struct nb_alarm_cfg alarm_cfg;
+static bool alarm_saved; /* alarm_cfg came from the app (now or from flash), not the defaults */
 static uint32_t next_alarm_utc;
 static enum nb_state state = NB_STATE_IDLE;
 static uint8_t repeats_left;
@@ -93,6 +97,33 @@ void band_get_time(struct nb_time *t)
 	t->reserved = 0;
 }
 
+/*
+ * The alarm is kept in flash (settings key "nb/alarm", RRAM via ZMS) so a reset, a flat battery
+ * or a reflash without an erase keeps it. Loaded by settings_load() in ble_init(), after the
+ * defaults are set in main().
+ */
+static int alarm_settings_set(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg)
+{
+	struct nb_alarm_cfg c;
+
+	if (strcmp(name, "alarm") != 0) {
+		return -ENOENT;
+	}
+	if (len != sizeof(c) || read_cb(cb_arg, &c, sizeof(c)) != sizeof(c) || !nb_alarm_cfg_valid(&c)) {
+		LOG_WRN("stored alarm ignored (bad size or values)");
+		return 0;
+	}
+	k_mutex_lock(&lock, K_FOREVER);
+	alarm_cfg = c;
+	alarm_saved = true;
+	k_mutex_unlock(&lock);
+	LOG_INF("alarm loaded from flash: %02u:%02u, %s", c.hour, c.minute,
+		(c.flags & NB_ALARM_FLAG_ENABLED) ? "on" : "off");
+	return 0;
+}
+
+SETTINGS_STATIC_HANDLER_DEFINE(nb_alarm, "nb", NULL, alarm_settings_set, NULL, NULL);
+
 void band_get_alarm(struct nb_alarm_cfg *cfg)
 {
 	k_mutex_lock(&lock, K_FOREVER);
@@ -104,11 +135,17 @@ void band_set_alarm(const struct nb_alarm_cfg *cfg)
 {
 	k_mutex_lock(&lock, K_FOREVER);
 	alarm_cfg = *cfg;
-	/* TODO(TODO.md 3.5): keep the alarm in flash (settings) so a reset doesn't lose it. */
+	alarm_saved = true;
 	if (state != NB_STATE_WAKING && state != NB_STATE_WAIT_REPEAT) {
 		rearm_locked();
 	}
 	k_mutex_unlock(&lock);
+	/* Keep it across resets; the RAM copy is already in use if the write fails. */
+	int err = settings_save_one("nb/alarm", cfg, sizeof(*cfg));
+
+	if (err) {
+		LOG_WRN("alarm not saved to flash (%d)", err);
+	}
 	ble_status_changed();
 }
 
@@ -120,7 +157,7 @@ void band_get_status(struct nb_status *st)
 	st->battery_pct = pmic_battery_pct();
 	st->flags = (pmic_docked() ? NB_FLAG_DOCKED : 0) | (pmic_charging() ? NB_FLAG_CHARGING : 0) |
 		    (time_set ? NB_FLAG_TIME_SET : 0) | (next_alarm_utc ? NB_FLAG_ALARM_ARMED : 0) |
-		    (sw.n ? NB_FLAG_LOG_HAS_DATA : 0);
+		    (sw.n ? NB_FLAG_LOG_HAS_DATA : 0) | (alarm_saved ? NB_FLAG_ALARM_SAVED : 0);
 	st->next_alarm_utc = next_alarm_utc;
 	st->fw_major = FW_MAJOR;
 	st->fw_minor = FW_MINOR;
@@ -339,7 +376,9 @@ int main(void)
 		while (k_uptime_get() >= epoch_end_ms) {
 			end_of_epoch(activity_end_epoch(&acc));
 			epoch_end_ms += EPOCH_S * 1000;
-			if (++epochs % BATTERY_EVERY_EPOCHS == 0) {
+			/* Until there is a first reading, try again every epoch (30 s). */
+			if (++epochs % BATTERY_EVERY_EPOCHS == 0 ||
+			    pmic_battery_pct() == BATTERY_PCT_UNKNOWN) {
 				battery_refresh();
 			}
 		}

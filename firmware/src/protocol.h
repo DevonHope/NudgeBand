@@ -6,6 +6,7 @@
 #define NUDGEBAND_PROTOCOL_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define NB_PACKED __attribute__((packed))
@@ -18,6 +19,10 @@
 #define NB_UUID_STATUS   0x0004
 #define NB_UUID_CONTROL  0x0005
 #define NB_UUID_LOG      0x0006
+#define NB_UUID_NAME     0x0007
+
+/* Band name (Name characteristic): UTF-8, 1-20 bytes, no control characters. */
+#define NB_NAME_MAX 20
 
 struct NB_PACKED nb_time {
 	uint32_t utc;
@@ -58,6 +63,7 @@ enum nb_state {
 #define NB_FLAG_TIME_SET       0x04
 #define NB_FLAG_ALARM_ARMED    0x08
 #define NB_FLAG_LOG_HAS_DATA   0x10
+#define NB_FLAG_ALARM_SAVED    0x20 /* the alarm was set by the app (kept in flash), not the default */
 
 enum nb_wake_reason {
 	NB_WAKE_NONE = 0,
@@ -138,6 +144,9 @@ void nb_alarm_cfg_default(struct nb_alarm_cfg *cfg);
 
 /* True if every field is in range (the band answers ATT 0x13 otherwise). */
 bool nb_alarm_cfg_valid(const struct nb_alarm_cfg *cfg);
+
+/* True if buf is a usable band name: 1 to NB_NAME_MAX bytes of valid UTF-8, no control characters. */
+bool nb_name_valid(const uint8_t *buf, size_t len);
 
 /* Activity values that fit one DATA packet at this ATT MTU. */
 static inline uint8_t nb_log_epochs_per_packet(uint16_t mtu)

@@ -12,13 +12,28 @@ android {
         applicationId = "io.github.devonhope.nudgeband"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // Release builds get these from the tag (release.yml); local and CI builds stay 0.1.0.
+        versionCode = System.getenv("NUDGEBAND_VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("NUDGEBAND_VERSION_NAME") ?: "0.1.0"
+    }
+
+    // Release signing key from the environment (GitHub secrets in release.yml). Never commit a key.
+    val keystore = System.getenv("NUDGEBAND_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (keystore != null) {
+            create("release") {
+                storeFile = keystore
+                storePassword = System.getenv("NUDGEBAND_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("NUDGEBAND_KEY_ALIAS")
+                keyPassword = System.getenv("NUDGEBAND_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (keystore != null) signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -31,6 +46,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     lint {
         abortOnError = true

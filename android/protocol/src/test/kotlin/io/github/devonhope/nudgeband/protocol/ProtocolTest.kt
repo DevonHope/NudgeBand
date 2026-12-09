@@ -40,6 +40,17 @@ class ProtocolTest {
         assertEquals(s, BandStatus.decode(b))
     }
 
+    @Test fun batteryNotReadYetShowsAsUnknown() {
+        // Firmware sends 0xFF until its first battery reading.
+        val b = BandStatus(batteryPercent = 0xFF).encode()
+        val s = BandStatus.decode(b)
+        assertEquals(255, s.batteryPercent)
+        assertEquals(false, s.batteryKnown)
+        assertEquals("not measured yet", s.batteryLabel)
+        assertEquals("62 %", BandStatus(batteryPercent = 62).batteryLabel)
+        assertEquals("0 %", BandStatus(batteryPercent = 0).batteryLabel)
+    }
+
     @Test fun controlRoundTrips() {
         listOf(ControlCommand.TestBuzz(200, 3), ControlCommand.StopBuzz, ControlCommand.LogRead(1234),
             ControlCommand.LogClear, ControlCommand.Dismiss, ControlCommand.Identify).forEach {
