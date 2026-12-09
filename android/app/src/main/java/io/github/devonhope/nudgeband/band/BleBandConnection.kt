@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.TimeZone
 import java.util.UUID
 
@@ -116,9 +117,14 @@ class BleBandConnection(private val context: Context) : BandConnection {
 
     override suspend fun connect(band: FoundBand) {
         stopScan()
-        val device: BluetoothDevice = adapter?.getRemoteDevice(band.address)
-            ?: throw BandException("Bluetooth is not available")
+        if (adapter?.isEnabled != true) fail("Bluetooth is off")
         _link.value = LinkState.Connecting(band.name)
+        // Find the band on air first. Connecting blind to a saved address can wait forever: Android
+        // may not know the band's address type (random) and sends its requests where the band never
+        // hears them ("Band did not answer", 2026-12-09). A scan result carries the right type, and
+        // tells us whether the band is advertising at all.
+        val device: BluetoothDevice = findOnAir(band.address)
+            ?: fail("Couldn't find ${band.name}. Is it nearby and awake? Taking it off the dock and back on wakes it.")
         var clearedBond = false
         var attempt = 0
         while (true) {
@@ -160,6 +166,30 @@ class BleBandConnection(private val context: Context) : BandConnection {
                     )
                 }
             }
+        }
+    }
+
+    /** Scans up to [timeoutMs] for the band with [address]; null if it isn't advertising. */
+    private suspend fun findOnAir(address: String, timeoutMs: Long = 10_000): BluetoothDevice? {
+        val scanner = adapter?.bluetoothLeScanner ?: return null
+        val found = CompletableDeferred<BluetoothDevice>()
+        val cb = object : ScanCallback() {
+            override fun onScanResult(callbackType: Int, result: ScanResult) {
+                if (result.device.address.equals(address, ignoreCase = true)) found.complete(result.device)
+            }
+
+            override fun onScanFailed(errorCode: Int) {
+                found.completeExceptionally(BandException("Bluetooth scan failed (code $errorCode)"))
+            }
+        }
+        val filters = listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid(NudgeUuids.SERVICE)).build())
+        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+        Log.i(TAG, "looking for $address")
+        scanner.startScan(filters, settings, cb)
+        return try {
+            withTimeoutOrNull(timeoutMs) { found.await() }.also { Log.i(TAG, if (it != null) "found on air" else "not advertising") }
+        } finally {
+            runCatching { scanner.stopScan(cb) }
         }
     }
 
