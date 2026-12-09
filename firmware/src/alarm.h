@@ -17,6 +17,14 @@
  */
 uint32_t alarm_next_utc(const struct nb_alarm_cfg *cfg, uint32_t now_utc, int16_t tz_offset_min);
 
+/*
+ * Next alarm after now_utc that is not done yet. done_utc is the last alarm already used up (it
+ * woke the wearer, or was dismissed in its window); 0 = none. Waking early in the window, or
+ * dismissing there, must not re-arm the same morning's alarm (it would buzz again at the deadline).
+ */
+uint32_t alarm_next_pending_utc(const struct nb_alarm_cfg *cfg, uint32_t now_utc,
+				int16_t tz_offset_min, uint32_t done_utc);
+
 /* Day of week of a local-time day number (days since 1970-01-01), 0 = Monday. */
 static inline uint8_t alarm_weekday(uint32_t local_day)
 {

@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "activity.h"
+#include "alarm.h"
 #include "night.h"
 #include "sleeplog.h"
 #include "smartwake.h"
@@ -184,8 +185,63 @@ static void test_sleeplog(void)
 	CHECK(pkt[8] == 117 && len == 9 + 234 && cursor == 117);
 }
 
+/*
+ * fw 0.9 bug (2026-12-09): smart wake fired at 07:2x, the app's Dismiss re-armed, and the band
+ * picked the same 07:45 alarm again (next after now), so it kept buzzing in the window and at 07:45.
+ */
+static void test_dismiss_in_window(void)
+{
+	struct nb_alarm_cfg a;
+	uint32_t today = BASE + 7u * 3600u + 45u * 60u;
+	uint32_t dismiss_at = BASE + 7u * 3600u + 22u * 60u;
+
+	nb_alarm_cfg_default(&a);
+	a.flags = NB_ALARM_FLAG_ENABLED | NB_ALARM_FLAG_SMARTWAKE;
+	a.days = 0x7F;
+	a.hour = 7;
+	a.minute = 45;
+	/* The old re-arm: today's alarm again. */
+	CHECK(alarm_next_utc(&a, dismiss_at, 0) == today);
+	/* With the woken alarm marked done: tomorrow's. */
+	CHECK(alarm_next_pending_utc(&a, dismiss_at, 0, today) == today + DAY);
+	/* After the deadline too (repeats ended at 07:58). */
+	CHECK(alarm_next_pending_utc(&a, today + 13u * 60u, 0, today) == today + DAY);
+	/* Nothing done yet: normal next alarm. */
+	CHECK(alarm_next_pending_utc(&a, dismiss_at, 0, 0) == today);
+	/* Alarm moved later the same morning after waking (08:30): that one still rings. */
+	a.minute = 30;
+	a.hour = 8;
+	CHECK(alarm_next_pending_utc(&a, dismiss_at, 0, today) == BASE + 8u * 3600u + 30u * 60u);
+}
+
+/*
+ * fw 0.9 lost the night: the log was smart wake's history, which every re-arm reset. Now the
+ * night log (sleeplog) is separate: re-arming smart wake leaves it alone.
+ */
+static void test_night_log_survives_rearm(void)
+{
+	struct smartwake_cfg c;
+
+	smartwake_default_cfg(&c);
+	smartwake_arm(&sw, &c, 100000);
+	sleeplog_begin(&night, 1000);
+	for (uint32_t t = 30; t <= 30 * 600; t += 30) {
+		(void)smartwake_feed(&sw, t, 80);
+		(void)sleeplog_add_epoch(&night, 80);
+	}
+	sleeplog_add_event(&night, 30 * 600, NB_EV_WOKE_LIGHT, 0);
+	smartwake_disarm(&sw);
+	smartwake_arm(&sw, &c, 100000 + DAY); /* dismiss -> re-arm for tomorrow */
+	CHECK(sw.n == 0);
+	CHECK(night.n == 600);
+	CHECK(night.n_events == 1);
+	CHECK(night.epochs[599] == 80);
+}
+
 void test_night(void)
 {
+	test_dismiss_in_window();
+	test_night_log_survives_rearm();
 	test_night_start();
 	test_docked_epochs();
 	test_sleeplog();

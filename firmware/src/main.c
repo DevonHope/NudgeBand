@@ -51,7 +51,7 @@ static struct nb_night_cfg night_cfg;
 static bool night_saved;  /* night_cfg came from the app, not the defaults */
 static bool night_open;   /* tonight's tracking has started */
 static uint32_t undocked_since_utc; /* when the band left the dock; 0 on the dock or unknown */
-static uint32_t skip_alarm_utc;     /* dismissed early in the window: this alarm is done */
+static uint32_t done_alarm_utc;     /* last alarm used up (woke, or dismissed in its window) */
 
 static struct smartwake sw;
 static struct activity_acc acc;
@@ -93,9 +93,7 @@ static void close_night_locked(void)
 static void rearm_locked(void)
 {
 	uint32_t now = band_now_utc();
-	uint32_t from = MAX(now, skip_alarm_utc);
-
-	next_alarm_utc = now ? alarm_next_utc(&alarm_cfg, from, tz_offset_min) : 0;
+	next_alarm_utc = now ? alarm_next_pending_utc(&alarm_cfg, now, tz_offset_min, done_alarm_utc) : 0;
 	if (night_open && (!next_alarm_utc || next_alarm_utc > now + NIGHT_MAX_S)) {
 		close_night_locked(); /* alarm off, or no alarm tonight any more */
 	}
@@ -343,6 +341,9 @@ static void wake_locked(enum nb_wake_reason why)
 	last_wake_utc = band_now_utc();
 	repeats_left = alarm_cfg.max_repeats;
 	if (why != NB_WAKE_TEST) {
+		/* This alarm is used up, even if it woke early in the window: a dismiss or the end of
+		 * the repeats then re-arms tomorrow's, never this morning's again (fw 0.9 bug). */
+		done_alarm_utc = next_alarm_utc;
 		smartwake_disarm(&sw); /* a test at night leaves the night's tracking running */
 		uint8_t ev = why == NB_WAKE_LIGHT_SLEEP ? NB_EV_WOKE_LIGHT
 			     : why == NB_WAKE_EXACT     ? NB_EV_EXACT_ALARM
@@ -439,7 +440,7 @@ void band_dismiss(void)
 				sleeplog_store_event(now, NB_EV_DISMISSED, 0);
 			}
 			if (state == NB_STATE_IN_WINDOW) {
-				skip_alarm_utc = next_alarm_utc; /* up early: this alarm is done */
+				done_alarm_utc = next_alarm_utc; /* up early: this alarm is done */
 			}
 			close_night_locked();
 		}

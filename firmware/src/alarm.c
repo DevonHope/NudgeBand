@@ -23,3 +23,9 @@ uint32_t alarm_next_utc(const struct nb_alarm_cfg *cfg, uint32_t now_utc, int16_
 	}
 	return 0; /* not reached: some day in the next week always matches */
 }
+
+uint32_t alarm_next_pending_utc(const struct nb_alarm_cfg *cfg, uint32_t now_utc,
+				int16_t tz_offset_min, uint32_t done_utc)
+{
+	return alarm_next_utc(cfg, now_utc > done_utc ? now_utc : done_utc, tz_offset_min);
+}
