@@ -2,6 +2,7 @@ package io.github.devonhope.nudgeband.band
 
 import io.github.devonhope.nudgeband.protocol.AlarmConfig
 import io.github.devonhope.nudgeband.protocol.AlarmSchedule
+import io.github.devonhope.nudgeband.protocol.BandName
 import io.github.devonhope.nudgeband.protocol.BandStatus
 import io.github.devonhope.nudgeband.protocol.ControlCommand
 import io.github.devonhope.nudgeband.protocol.ControlResponse
@@ -34,6 +35,8 @@ class SimulatedBandConnection : BandConnection {
     override val status: StateFlow<BandStatus?> = _status
     private val _alarm = MutableStateFlow<AlarmConfig?>(null)
     override val alarm: StateFlow<AlarmConfig?> = _alarm
+    private val _bandName = MutableStateFlow<String?>(null)
+    override val bandName: StateFlow<String?> = _bandName
 
     /** True while the simulated motor is "running". */
     val buzzing = MutableStateFlow(false)
@@ -58,7 +61,7 @@ class SimulatedBandConnection : BandConnection {
 
     override fun startScan() {
         _link.value = LinkState.Scanning
-        _found.value = listOf(FoundBand(SIM_NAME, SIM_ADDRESS, -48))
+        _found.value = listOf(FoundBand(band.name, SIM_ADDRESS, -48))
     }
 
     override fun stopScan() {
@@ -74,12 +77,14 @@ class SimulatedBandConnection : BandConnection {
         this.band.write(NudgeUuids.TIME, TimeSync(now / 1000, offset).encode())
         _alarm.value = AlarmConfig.decode(this.band.read(NudgeUuids.ALARM))
         _status.value = BandStatus.decode(this.band.read(NudgeUuids.STATUS))
+        _bandName.value = BandName.decode(this.band.read(NudgeUuids.NAME))
     }
 
     override fun disconnect() {
         _link.value = LinkState.Disconnected
         _status.value = null
         _alarm.value = null
+        _bandName.value = null
     }
 
     override suspend fun writeAlarm(config: AlarmConfig) {
@@ -88,6 +93,14 @@ class SimulatedBandConnection : BandConnection {
         val result = band.write(NudgeUuids.ALARM, config.encode())
         if (result != MockBand.Att.OK) throw BandException("Band refused the alarm (error 0x%02x)".format(result))
         _alarm.value = config
+    }
+
+    override suspend fun writeName(name: String) {
+        requireConnected()
+        delay(200)
+        val result = band.write(NudgeUuids.NAME, BandName.encode(name))
+        if (result != MockBand.Att.OK) throw BandException("Band refused the name (error 0x%02x)".format(result))
+        _bandName.value = name.trim()
     }
 
     override suspend fun command(cmd: ControlCommand): ControlResult {

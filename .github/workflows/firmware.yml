@@ -10,6 +10,7 @@ on:
       - "firmware/**"
       - ".github/workflows/firmware.yml"
   workflow_dispatch:
+  workflow_call: # used by release.yml
 
 permissions:
   contents: read

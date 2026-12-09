@@ -67,6 +67,9 @@ Do these on one board at a time, in order, powered from the dock.
   - [~] Battery percent from VBMON (reg 0x0A, `battery.c`, host-tested) and a LiPo curve, read
     on battery every 2 min (not while docked: charging skews it). Check the reading against a
     meter on the cell. The first test (v0.1) showed 255 %: that build had no reading at all.
+    fw 0.6: a band that boots on the dock takes one rough reading there (it showed "unknown"
+    until it left the dock), charge done = 100 %, I2C retries, and a retry every 30 s until the
+    first reading (`battery_plan()`, host-tested).
   - [~] Charging flag from the status register for the app.
   - [~] Load-switch mode for the LED supply (reg 0x07 code 31 + LS_CTRL).
   - [ ] Ship mode for storage (EN_SHIPMODE with VIN absent, /CD and /MR high).
@@ -116,8 +119,10 @@ Do these on one board at a time, in order, powered from the dock.
 - [x] **3.4a** Smart-wake decision (`smartwake.c`, host-tested). See "Smart-wake algorithm" below.
 - [ ] **3.4** Sleep log storage: keep the last 7 nights of epochs (about 2 KB per night) in RRAM
   (ZMS or a small ring buffer partition), with wake and dock events, for the app to download.
-- [ ] **3.5** Keep settings (alarm, UTC offset, motor calibration) in flash so a reset doesn't lose
-  them.
+- [~] **3.5** Keep settings (alarm, UTC offset, motor calibration) in flash so a reset doesn't lose
+  them. fw 0.7: the alarm is kept (settings key `nb/alarm`) and Status flag bit 5 says it was set
+  by the app; the app syncs on connect (band wins unless the user just changed it in the app, or
+  the band has only the default). UTC offset and motor calibration still to do.
 - [ ] **3.6** Power states: sleep between FIFO batches; on the dock, stop tracking and only charge;
   System OFF with wake on the dock (/PG) for long storage.
 - [ ] **3.7** Watchdog (WDT) so a hang can't leave the band dead or the motor running.

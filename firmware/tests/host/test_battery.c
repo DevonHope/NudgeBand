@@ -37,4 +37,14 @@ void test_battery(void)
 
 		CHECK(mv == 0 || (mv >= 2520 && mv <= 4200));
 	}
+
+	/* Refresh plan: on battery always read; docked full = 100 %; docked first reading too. */
+	CHECK(battery_plan(false, 1, true) == BATTERY_READ_VBMON);
+	CHECK(battery_plan(false, -1, false) == BATTERY_READ_VBMON);
+	CHECK(battery_plan(true, 2, false) == BATTERY_FULL);
+	CHECK(battery_plan(true, 2, true) == BATTERY_FULL);
+	CHECK(battery_plan(true, 1, false) == BATTERY_READ_VBMON);
+	CHECK(battery_plan(true, 0, false) == BATTERY_READ_VBMON);
+	CHECK(battery_plan(true, 1, true) == BATTERY_KEEP);
+	CHECK(battery_plan(true, -1, true) == BATTERY_KEEP);
 }

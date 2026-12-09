@@ -27,6 +27,7 @@ static const struct bt_uuid_128 uuid_alarm = BT_UUID_INIT_128(NB_UUID(NB_UUID_AL
 static const struct bt_uuid_128 uuid_status = BT_UUID_INIT_128(NB_UUID(NB_UUID_STATUS));
 static const struct bt_uuid_128 uuid_control = BT_UUID_INIT_128(NB_UUID(NB_UUID_CONTROL));
 static const struct bt_uuid_128 uuid_log = BT_UUID_INIT_128(NB_UUID(NB_UUID_LOG));
+static const struct bt_uuid_128 uuid_name = BT_UUID_INIT_128(NB_UUID(NB_UUID_NAME));
 
 static bool status_notify;
 static bool control_indicate;
@@ -114,6 +115,71 @@ static void log_ccc(const struct bt_gatt_attr *attr, uint16_t value)
 	ARG_UNUSED(value);
 }
 
+/* --- Band name --- */
+
+/*
+ * The name the band advertises (scan response) and shows in the app. Default NudgeBand-XXXX from
+ * the address; the app can set its own, kept in flash under settings key "nbname/v".
+ */
+static char name[NB_NAME_MAX + 1];
+static struct bt_data sd[1];
+
+static void name_apply(void)
+{
+	(void)bt_set_name(name);
+	sd[0].type = BT_DATA_NAME_COMPLETE;
+	sd[0].data_len = strlen(name);
+	sd[0].data = (const uint8_t *)name;
+}
+
+static int name_settings_set(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg)
+{
+	uint8_t buf[NB_NAME_MAX];
+	ssize_t n;
+
+	if (strcmp(key, "v") != 0) {
+		return -ENOENT;
+	}
+	if (len > sizeof(buf)) {
+		return 0;
+	}
+	n = read_cb(cb_arg, buf, len);
+	if (n > 0 && nb_name_valid(buf, (size_t)n)) {
+		memcpy(name, buf, n);
+		name[n] = '\0';
+	}
+	return 0;
+}
+
+SETTINGS_STATIC_HANDLER_DEFINE(nb_name, "nbname", NULL, name_settings_set, NULL, NULL);
+
+static ssize_t read_name(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+			 uint16_t len, uint16_t offset)
+{
+	return bt_gatt_attr_read(conn, attr, buf, len, offset, name, strlen(name));
+}
+
+static ssize_t write_name(struct bt_conn *conn, const struct bt_gatt_attr *attr, const void *buf,
+			  uint16_t len, uint16_t offset, uint8_t flags)
+{
+	if (offset != 0 || len > NB_NAME_MAX) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+	}
+	if (!nb_name_valid(buf, len)) {
+		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+	}
+	memcpy(name, buf, len);
+	name[len] = '\0';
+	name_apply(); /* advertised from the next advertising start (after this connection) */
+	int err = settings_save_one("nbname/v", name, len);
+
+	if (err) {
+		LOG_WRN("name not saved to flash (%d)", err);
+	}
+	LOG_INF("renamed to %s", name);
+	return len;
+}
+
 BT_GATT_SERVICE_DEFINE(nb_svc,
 	BT_GATT_PRIMARY_SERVICE(&uuid_svc),
 	BT_GATT_CHARACTERISTIC(&uuid_time.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
@@ -131,6 +197,9 @@ BT_GATT_SERVICE_DEFINE(nb_svc,
 	BT_GATT_CHARACTERISTIC(&uuid_log.uuid, BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL, NULL,
 			       NULL),
 	BT_GATT_CCC(log_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
+	BT_GATT_CHARACTERISTIC(&uuid_name.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
+			       BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT, read_name,
+			       write_name, NULL),
 );
 
 /* Attribute indexes in nb_svc.attrs (value attributes) */
@@ -205,9 +274,6 @@ static const struct bt_data ad[] = {
 	BT_DATA_BYTES(BT_DATA_UUID128_ALL, NB_UUID(NB_UUID_SERVICE)),
 };
 
-static char name[sizeof("NudgeBand-XXXX")];
-static struct bt_data sd[1];
-
 /* About 1 s between advertisements (TODO.md 4.1: tune for battery, faster after undocking). */
 #define ADV_PARAM BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONN, 1600, 1760, NULL)
 
@@ -257,14 +323,13 @@ int ble_init(void)
 		return err;
 	}
 	if (IS_ENABLED(CONFIG_BT_SETTINGS)) {
-		settings_load();
+		settings_load(); /* bonds, and the alarm and name if the app set them */
 	}
-	bt_id_get(&addr, &count);
-	snprintk(name, sizeof(name), "NudgeBand-%02X%02X", addr.a.val[1], addr.a.val[0]);
-	(void)bt_set_name(name);
-	sd[0].type = BT_DATA_NAME_COMPLETE;
-	sd[0].data_len = strlen(name);
-	sd[0].data = (const uint8_t *)name;
+	if (name[0] == '\0') {
+		bt_id_get(&addr, &count);
+		snprintk(name, sizeof(name), "NudgeBand-%02X%02X", addr.a.val[1], addr.a.val[0]);
+	}
+	name_apply();
 	adv_start();
 	LOG_INF("advertising as %s", name);
 	return 0;

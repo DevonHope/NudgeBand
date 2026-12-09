@@ -7,12 +7,17 @@ import androidx.lifecycle.viewModelScope
 import io.github.devonhope.nudgeband.band.BandConnection
 import io.github.devonhope.nudgeband.band.BleBandConnection
 import io.github.devonhope.nudgeband.band.FoundBand
+import io.github.devonhope.nudgeband.band.LinkState
 import io.github.devonhope.nudgeband.band.SimulatedBandConnection
 import io.github.devonhope.nudgeband.data.SleepStore
 import io.github.devonhope.nudgeband.protocol.AlarmConfig
+import io.github.devonhope.nudgeband.protocol.AlarmSyncAction
+import io.github.devonhope.nudgeband.protocol.decideAlarmSync
 import io.github.devonhope.nudgeband.protocol.ControlCommand
 import io.github.devonhope.nudgeband.protocol.ControlResult
 import io.github.devonhope.nudgeband.protocol.SleepLog
+import io.github.devonhope.nudgeband.update.AppUpdater
+import io.github.devonhope.nudgeband.update.ReleaseInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,8 +50,20 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     val savedBandName: String? get() = prefs.getString(KEY_NAME, null)
     val savedBandAddress: String? get() = prefs.getString(KEY_ADDRESS, null)
 
+    /** App updates from the project's GitHub releases. */
+    val updater = AppUpdater(app)
+
     init {
         viewModelScope.launch { _history.value = withContext(Dispatchers.IO) { store.load() } }
+        viewModelScope.launch { updater.autoCheck() }
+    }
+
+    fun checkForUpdates() {
+        viewModelScope.launch { updater.check() }
+    }
+
+    fun downloadUpdate(release: ReleaseInfo) {
+        viewModelScope.launch { updater.download(release) }
     }
 
     fun setUseSimulator(on: Boolean) {
@@ -62,10 +79,54 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     fun startScan() = _connection.value.startScan()
     fun stopScan() = _connection.value.stopScan()
 
-    fun connect(band: FoundBand) = run("Connected to ${band.name}") {
+    fun connect(band: FoundBand) = run(null) {
         _connection.value.connect(band)
         if (!_connection.value.isSimulated) {
             prefs.edit().putString(KEY_NAME, band.name).putString(KEY_ADDRESS, band.address).apply()
+        }
+        _message.value = "Connected to ${band.name}" + syncAlarm()
+    }
+
+    /** The app's copy of the alarm (kept across restarts); null until one was saved or synced. */
+    private val _savedAlarm = MutableStateFlow(loadSavedAlarm())
+    val savedAlarm: StateFlow<AlarmConfig?> = _savedAlarm
+
+    private fun loadSavedAlarm(): AlarmConfig? = prefs.getString(KEY_ALARM, null)?.let { hex ->
+        runCatching { AlarmConfig.decode(hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()) }.getOrNull()
+    }
+
+    private fun storeAlarm(config: AlarmConfig, changedInApp: Boolean) {
+        val hex = config.encode().joinToString("") { "%02x".format(it) }
+        prefs.edit().putString(KEY_ALARM, hex).putBoolean(KEY_ALARM_PENDING, changedInApp).apply()
+        _savedAlarm.value = config
+    }
+
+    /**
+     * On connect: the band's alarm wins, unless the user changed it in the app since the last sync
+     * or the band only has its default (see decideAlarmSync). Returns a note for the message.
+     */
+    private suspend fun syncAlarm(): String {
+        val c = _connection.value
+        val action = decideAlarmSync(
+            app = _savedAlarm.value,
+            appChangedSinceSync = prefs.getBoolean(KEY_ALARM_PENDING, false),
+            band = c.alarm.value,
+            bandHasSavedAlarm = c.status.value?.alarmSaved ?: true,
+        )
+        return when (action) {
+            is AlarmSyncAction.UseBand -> {
+                val changed = _savedAlarm.value != null && _savedAlarm.value != action.alarm
+                storeAlarm(action.alarm, changedInApp = false)
+                if (changed) ". Using the alarm set on the band." else ""
+            }
+            is AlarmSyncAction.SendToBand -> try {
+                c.writeAlarm(action.alarm)
+                storeAlarm(action.alarm, changedInApp = false)
+                ". Sent your alarm to the band."
+            } catch (e: Exception) {
+                ". Couldn't send your alarm: ${e.message ?: e.javaClass.simpleName}"
+            }
+            AlarmSyncAction.None -> ""
         }
     }
 
@@ -76,8 +137,24 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() = _connection.value.disconnect()
 
-    fun saveAlarm(config: AlarmConfig) = run("Alarm saved on the band") {
-        _connection.value.writeAlarm(config)
+    /** Renames the connected band; the band keeps the name and advertises it. */
+    fun renameBand(name: String) = run("Band renamed to ${name.trim()}") {
+        val c = _connection.value
+        c.writeName(name)
+        if (!c.isSimulated) prefs.edit().putString(KEY_NAME, name.trim()).apply()
+    }
+
+    /** Saves in the app, then on the band if connected; otherwise it goes on the next connect. */
+    fun saveAlarm(config: AlarmConfig) = run(null) {
+        storeAlarm(config, changedInApp = true)
+        val c = _connection.value
+        if (c.link.value !is LinkState.Connected) {
+            _message.value = "Alarm saved. It goes to the band next time it connects."
+            return@run
+        }
+        c.writeAlarm(config)
+        storeAlarm(config, changedInApp = false)
+        _message.value = "Alarm saved on the band"
     }
 
     fun testBuzz(intensity: Int) = command(ControlCommand.TestBuzz(intensity, 2), "Buzzing for 2 seconds")
@@ -132,5 +209,7 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_SIMULATOR = "use_simulator"
         private const val KEY_NAME = "band_name"
         private const val KEY_ADDRESS = "band_address"
+        private const val KEY_ALARM = "alarm"
+        private const val KEY_ALARM_PENDING = "alarm_changed_in_app"
     }
 }
