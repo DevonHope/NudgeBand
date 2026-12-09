@@ -160,6 +160,10 @@ void nb_alarm_cfg_default(struct nb_alarm_cfg *cfg);
 /* True if every field is in range (the band answers ATT 0x13 otherwise). */
 bool nb_alarm_cfg_valid(const struct nb_alarm_cfg *cfg);
 
+/* True if a Time write is plausible: after 2024-01-01, UTC offset -12 h to +14 h, reserved 0. */
+#define NB_TIME_MIN_UTC 1704067200u
+bool nb_time_valid(const struct nb_time *t);
+
 /* True if buf is a usable band name: 1 to NB_NAME_MAX bytes of valid UTF-8, no control characters. */
 bool nb_name_valid(const uint8_t *buf, size_t len);
 

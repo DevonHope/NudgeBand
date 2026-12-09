@@ -86,6 +86,26 @@ static void test_cfg(void)
 	CHECK(nb_log_epochs_per_packet(247) == 117);
 }
 
+static void test_time(void)
+{
+	struct nb_time t = {.utc = 1765000000u, .tz_offset_min = -300, .reserved = 0};
+
+	CHECK(nb_time_valid(&t));
+	t.tz_offset_min = 14 * 60;
+	CHECK(nb_time_valid(&t));
+	t.tz_offset_min = 14 * 60 + 1;
+	CHECK(!nb_time_valid(&t));
+	t.tz_offset_min = -12 * 60 - 1;
+	CHECK(!nb_time_valid(&t));
+	t.tz_offset_min = 0;
+	t.utc = 0;
+	CHECK(!nb_time_valid(&t)); /* never a 1970 clock */
+	t.utc = NB_TIME_MIN_UTC;
+	CHECK(nb_time_valid(&t));
+	t.reserved = 1;
+	CHECK(!nb_time_valid(&t));
+}
+
 #define NAME_OK(str) nb_name_valid((const uint8_t *)(str), sizeof(str) - 1)
 
 static void test_name(void)
@@ -111,6 +131,7 @@ static void test_name(void)
 void test_protocol(void)
 {
 	test_name();
+	test_time();
 	test_cfg();
 	test_alarm();
 }

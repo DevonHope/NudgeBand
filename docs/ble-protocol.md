@@ -37,7 +37,15 @@ time zone does not re-arm the alarm, so a sync in the night keeps the smart-wake
 ## Security
 
 - Pair with **LE Secure Connections, Just Works**, and bond on first connect.
-- All NudgeBand characteristics except Status need an **encrypted** link for writes.
+- fw 0.9+: every NudgeBand characteristic needs an **encrypted** (bonded) link for reads, writes
+  and subscribing: alarm time, sleep state and motion are personal. Only the advertising and the
+  standard Battery and Device Information services are open.
+- Every write is checked: wrong length = ATT `0x0D`, bad value = `0x13` (Time: UTC after
+  2024-01-01, offset -720 to +840 min, reserved 0; Alarm: see below; Name: valid UTF-8, no
+  control characters). Control point commands with the wrong length answer result 2.
+- Update rates: Status is notified at once on a dock or charging change, and the battery is
+  measured every 30 s (Status notified only when it changes). Only the Motion stream (Test tab)
+  sends several notifications a second, and only while subscribed.
 - The band keeps one bond. A new phone, or a phone that lost its keys, can pair again without
   clearing it first (fw 0.8: the new pairing replaces the stored bond).
 - The app waits for pairing to finish before its first write (one Android prompt), uses

@@ -59,6 +59,9 @@ static ssize_t write_time(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
 	}
 	memcpy(&t, buf, sizeof(t));
+	if (!nb_time_valid(&t)) {
+		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+	}
 	band_set_time(&t);
 	return len;
 }
@@ -198,14 +201,14 @@ static void motion_ccc(const struct bt_gatt_attr *attr, uint16_t value)
 BT_GATT_SERVICE_DEFINE(nb_svc,
 	BT_GATT_PRIMARY_SERVICE(&uuid_svc),
 	BT_GATT_CHARACTERISTIC(&uuid_time.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-			       BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT, read_time,
+			       BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT, read_time,
 			       write_time, NULL),
 	BT_GATT_CHARACTERISTIC(&uuid_alarm.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-			       BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT, read_alarm,
+			       BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT, read_alarm,
 			       write_alarm, NULL),
 	BT_GATT_CHARACTERISTIC(&uuid_status.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-			       BT_GATT_PERM_READ, read_status, NULL, NULL),
-	BT_GATT_CCC(status_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+			       BT_GATT_PERM_READ_ENCRYPT, read_status, NULL, NULL),
+	BT_GATT_CCC(status_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
 	BT_GATT_CHARACTERISTIC(&uuid_control.uuid, BT_GATT_CHRC_WRITE | BT_GATT_CHRC_INDICATE,
 			       BT_GATT_PERM_WRITE_ENCRYPT, NULL, write_control, NULL),
 	BT_GATT_CCC(control_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
@@ -213,7 +216,7 @@ BT_GATT_SERVICE_DEFINE(nb_svc,
 			       NULL),
 	BT_GATT_CCC(log_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
 	BT_GATT_CHARACTERISTIC(&uuid_name.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-			       BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT, read_name,
+			       BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT, read_name,
 			       write_name, NULL),
 	BT_GATT_CHARACTERISTIC(&uuid_motion.uuid, BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL, NULL,
 			       NULL),
@@ -257,12 +260,24 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
 		r = (len == 3) ? band_test_buzz(p[1], p[2]) : NB_CP_INVALID;
 		break;
 	case NB_CP_STOP_BUZZ:
+		if (len != 1) {
+			r = NB_CP_INVALID;
+			break;
+		}
 		band_stop_buzz();
 		break;
 	case NB_CP_DISMISS:
+		if (len != 1) {
+			r = NB_CP_INVALID;
+			break;
+		}
 		band_dismiss();
 		break;
 	case NB_CP_IDENTIFY:
+		if (len != 1) {
+			r = NB_CP_INVALID;
+			break;
+		}
 		band_identify();
 		break;
 	case NB_CP_TEST_ALARM:
