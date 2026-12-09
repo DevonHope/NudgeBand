@@ -4,7 +4,9 @@ import io.github.devonhope.nudgeband.protocol.AlarmConfig
 import io.github.devonhope.nudgeband.protocol.BandStatus
 import io.github.devonhope.nudgeband.protocol.ControlCommand
 import io.github.devonhope.nudgeband.protocol.ControlResult
+import io.github.devonhope.nudgeband.protocol.MotionSample
 import io.github.devonhope.nudgeband.protocol.SleepLog
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
 sealed interface LinkState {
@@ -41,6 +43,14 @@ interface BandConnection {
     /** Renames the band (kept in its flash; advertised after it disconnects). */
     suspend fun writeName(name: String)
     suspend fun command(cmd: ControlCommand): ControlResult
+
+    /** Live accelerometer samples while [setMotionStream] is on (debug, fw 0.9+). */
+    val motion: SharedFlow<List<MotionSample>>
+
+    /** True if the connected band can stream motion (fw 0.9+). */
+    val canStreamMotion: Boolean
+
+    suspend fun setMotionStream(on: Boolean)
 
     /** Asks for the movement log from [fromUtc] (0 = everything) and waits for all of it. */
     suspend fun downloadLog(fromUtc: Long = 0): SleepLog

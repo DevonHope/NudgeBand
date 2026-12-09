@@ -31,6 +31,9 @@ class MockBand(
     /** Optional hook so the app can show that the motor is running. */
     var onBuzz: (intensity: Int, seconds: Int) -> Unit = { _, _ -> }
 
+    /** Hook for TEST_ALARM: the host waits [delaySeconds] and then calls [wakeForTest]. */
+    var onTestAlarm: (delaySeconds: Int) -> Unit = { _ -> }
+
     var mtu: Int = 23
     var batteryPercent: Int = 84
         private set
@@ -127,6 +130,13 @@ class MockBand(
                 onBuzz(cmd.intensity, cmd.seconds)
             }
             ControlCommand.StopBuzz, ControlCommand.Identify -> indicate(ControlResponse(cmd.opcode, ControlResult.OK))
+            is ControlCommand.TestAlarm -> {
+                if (state == BandState.WAKING || state == BandState.WAITING_TO_REPEAT) {
+                    indicate(ControlResponse(cmd.opcode, ControlResult.BUSY)); return
+                }
+                indicate(ControlResponse(cmd.opcode, ControlResult.OK))
+                onTestAlarm(cmd.delaySeconds)
+            }
             ControlCommand.Dismiss -> {
                 if (state == BandState.WAKING || state == BandState.WAITING_TO_REPEAT) {
                     events += LogPacket.Event(0, clock(), LogEventKind.DISMISSED)
@@ -153,6 +163,16 @@ class MockBand(
                 encodeLog(log, mtu).forEach { onNotify(NudgeUuids.LOG, it) }
             }
         }
+    }
+
+    /** Runs the alarm wake-up now, as the firmware's TEST_ALARM does after its delay. */
+    fun wakeForTest() {
+        if (state == BandState.WAKING || state == BandState.WAITING_TO_REPEAT) return
+        state = BandState.WAKING
+        lastWakeReason = WakeReason.TEST_BUZZ
+        lastWakeUtc = clock()
+        notifyStatus()
+        onBuzz(alarm.intensity, alarm.buzzSeconds)
     }
 
     private fun indicate(r: ControlResponse) = onNotify(NudgeUuids.CONTROL, r.encode())

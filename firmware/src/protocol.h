@@ -20,6 +20,10 @@
 #define NB_UUID_CONTROL  0x0005
 #define NB_UUID_LOG      0x0006
 #define NB_UUID_NAME     0x0007
+#define NB_UUID_MOTION   0x0008
+
+/* Motion stream (debug): u8 count, then count x (i16 x, i16 y, i16 z) in mg. */
+#define NB_MOTION_MAX_SAMPLES 3 /* fits the default ATT MTU of 23 */
 
 /* Band name (Name characteristic): UTF-8, 1-20 bytes, no control characters. */
 #define NB_NAME_MAX 20
@@ -65,6 +69,16 @@ enum nb_state {
 #define NB_FLAG_LOG_HAS_DATA   0x10
 #define NB_FLAG_ALARM_SAVED    0x20 /* the alarm was set by the app (kept in flash), not the default */
 
+/*
+ * Advertising: manufacturer data (company 0xFFFF, the "no company" test id) "N", flags.
+ * Flag bit 0 asks the paired phone to connect and set the time (clock unset or not synced for
+ * NB_TIME_SYNC_EVERY_S). The app scans for it in the background.
+ */
+#define NB_ADV_COMPANY         0xFFFF
+#define NB_ADV_MAGIC           0x4E
+#define NB_ADV_FLAG_TIME_SYNC  0x01
+#define NB_TIME_SYNC_EVERY_S   (6u * 3600u)
+
 enum nb_wake_reason {
 	NB_WAKE_NONE = 0,
 	NB_WAKE_LIGHT_SLEEP = 1,
@@ -94,6 +108,7 @@ struct NB_PACKED nb_status {
 #define NB_CP_LOG_CLEAR 0x04
 #define NB_CP_DISMISS   0x05
 #define NB_CP_IDENTIFY  0x06
+#define NB_CP_TEST_ALARM 0x07 /* u8 delay s: run the full alarm wake-up (ramp, buzz, repeats) */
 #define NB_CP_RESPONSE  0x80
 
 enum nb_cp_result {
@@ -144,6 +159,10 @@ void nb_alarm_cfg_default(struct nb_alarm_cfg *cfg);
 
 /* True if every field is in range (the band answers ATT 0x13 otherwise). */
 bool nb_alarm_cfg_valid(const struct nb_alarm_cfg *cfg);
+
+/* True if a Time write is plausible: after 2024-01-01, UTC offset -12 h to +14 h, reserved 0. */
+#define NB_TIME_MIN_UTC 1704067200u
+bool nb_time_valid(const struct nb_time *t);
 
 /* True if buf is a usable band name: 1 to NB_NAME_MAX bytes of valid UTF-8, no control characters. */
 bool nb_name_valid(const uint8_t *buf, size_t len);

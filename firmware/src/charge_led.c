@@ -10,6 +10,7 @@
  * bounce); while docked the state is re-read every few seconds, which also re-applies the LED
  * supply's load-switch setting after the charger's 50 s host-mode watchdog resets it.
  */
+#include "band.h"
 #include "charge_led.h"
 
 #include <zephyr/kernel.h>
@@ -80,6 +81,9 @@ static void work_fn(struct k_work *w)
 	s = pmic_charge_state();
 	if (s != last || first) {
 		LOG_INF("%s", state_names[s]);
+		if (!first) {
+			band_power_changed(); /* tell the app now, not at the next 2 min refresh */
+		}
 		last = s;
 		first = false;
 	}

@@ -13,6 +13,11 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
 
+#include <zephyr/kernel.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/util.h>
+
+#include "activity.h"
 #include "band.h"
 #include "protocol.h"
 
@@ -28,9 +33,11 @@ static const struct bt_uuid_128 uuid_status = BT_UUID_INIT_128(NB_UUID(NB_UUID_S
 static const struct bt_uuid_128 uuid_control = BT_UUID_INIT_128(NB_UUID(NB_UUID_CONTROL));
 static const struct bt_uuid_128 uuid_log = BT_UUID_INIT_128(NB_UUID(NB_UUID_LOG));
 static const struct bt_uuid_128 uuid_name = BT_UUID_INIT_128(NB_UUID(NB_UUID_NAME));
+static const struct bt_uuid_128 uuid_motion = BT_UUID_INIT_128(NB_UUID(NB_UUID_MOTION));
 
 static bool status_notify;
 static bool control_indicate;
+static bool motion_notify;
 
 /* --- Time --- */
 
@@ -52,6 +59,9 @@ static ssize_t write_time(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
 	}
 	memcpy(&t, buf, sizeof(t));
+	if (!nb_time_valid(&t)) {
+		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+	}
 	band_set_time(&t);
 	return len;
 }
@@ -180,17 +190,25 @@ static ssize_t write_name(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 	return len;
 }
 
+/* --- Motion (debug stream) --- */
+
+static void motion_ccc(const struct bt_gatt_attr *attr, uint16_t value)
+{
+	motion_notify = (value == BT_GATT_CCC_NOTIFY);
+	band_motion_stream(motion_notify);
+}
+
 BT_GATT_SERVICE_DEFINE(nb_svc,
 	BT_GATT_PRIMARY_SERVICE(&uuid_svc),
 	BT_GATT_CHARACTERISTIC(&uuid_time.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-			       BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT, read_time,
+			       BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT, read_time,
 			       write_time, NULL),
 	BT_GATT_CHARACTERISTIC(&uuid_alarm.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-			       BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT, read_alarm,
+			       BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT, read_alarm,
 			       write_alarm, NULL),
 	BT_GATT_CHARACTERISTIC(&uuid_status.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-			       BT_GATT_PERM_READ, read_status, NULL, NULL),
-	BT_GATT_CCC(status_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+			       BT_GATT_PERM_READ_ENCRYPT, read_status, NULL, NULL),
+	BT_GATT_CCC(status_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
 	BT_GATT_CHARACTERISTIC(&uuid_control.uuid, BT_GATT_CHRC_WRITE | BT_GATT_CHRC_INDICATE,
 			       BT_GATT_PERM_WRITE_ENCRYPT, NULL, write_control, NULL),
 	BT_GATT_CCC(control_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
@@ -198,13 +216,17 @@ BT_GATT_SERVICE_DEFINE(nb_svc,
 			       NULL),
 	BT_GATT_CCC(log_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
 	BT_GATT_CHARACTERISTIC(&uuid_name.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
-			       BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT, read_name,
+			       BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT, read_name,
 			       write_name, NULL),
+	BT_GATT_CHARACTERISTIC(&uuid_motion.uuid, BT_GATT_CHRC_NOTIFY, BT_GATT_PERM_NONE, NULL, NULL,
+			       NULL),
+	BT_GATT_CCC(motion_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
 );
 
 /* Attribute indexes in nb_svc.attrs (value attributes) */
 #define ATTR_STATUS  6
 #define ATTR_CONTROL 9
+#define ATTR_MOTION  17
 
 static struct bt_gatt_indicate_params ind_params;
 static uint8_t ind_buf[3];
@@ -238,13 +260,28 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
 		r = (len == 3) ? band_test_buzz(p[1], p[2]) : NB_CP_INVALID;
 		break;
 	case NB_CP_STOP_BUZZ:
+		if (len != 1) {
+			r = NB_CP_INVALID;
+			break;
+		}
 		band_stop_buzz();
 		break;
 	case NB_CP_DISMISS:
+		if (len != 1) {
+			r = NB_CP_INVALID;
+			break;
+		}
 		band_dismiss();
 		break;
 	case NB_CP_IDENTIFY:
+		if (len != 1) {
+			r = NB_CP_INVALID;
+			break;
+		}
 		band_identify();
+		break;
+	case NB_CP_TEST_ALARM:
+		r = (len == 2) ? band_test_alarm(p[1]) : NB_CP_INVALID;
 		break;
 	case NB_CP_LOG_READ:  /* TODO.md 4.4 */
 	case NB_CP_LOG_CLEAR: /* TODO.md 4.4 */
@@ -254,6 +291,26 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
 	}
 	respond(conn, p[0], r);
 	return len;
+}
+
+void ble_motion_send(const struct accel_sample *smp, int n)
+{
+	uint8_t pkt[1 + NB_MOTION_MAX_SAMPLES * 6];
+
+	if (!motion_notify) {
+		return;
+	}
+	for (int i = 0; i < n; i += NB_MOTION_MAX_SAMPLES) {
+		int k = MIN(n - i, NB_MOTION_MAX_SAMPLES);
+
+		pkt[0] = (uint8_t)k;
+		for (int j = 0; j < k; j++) {
+			sys_put_le16((uint16_t)smp[i + j].x, &pkt[1 + j * 6]);
+			sys_put_le16((uint16_t)smp[i + j].y, &pkt[3 + j * 6]);
+			sys_put_le16((uint16_t)smp[i + j].z, &pkt[5 + j * 6]);
+		}
+		(void)bt_gatt_notify(NULL, &nb_svc.attrs[ATTR_MOTION], pkt, 1 + k * 6);
+	}
 }
 
 void ble_status_changed(void)
@@ -269,9 +326,16 @@ void ble_status_changed(void)
 
 /* --- Advertising and connections --- */
 
+/* Starts with "time sync wanted": the clock is unset at boot. */
+static uint8_t adv_mfg[] = {NB_ADV_COMPANY & 0xFF, NB_ADV_COMPANY >> 8, NB_ADV_MAGIC,
+			   NB_ADV_FLAG_TIME_SYNC};
+static K_MUTEX_DEFINE(adv_lock);
+
+/* 3 + 18 + 6 = 27 of the 31 bytes. The name goes in the scan response. */
 static const struct bt_data ad[] = {
 	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
 	BT_DATA_BYTES(BT_DATA_UUID128_ALL, NB_UUID(NB_UUID_SERVICE)),
+	BT_DATA(BT_DATA_MANUFACTURER_DATA, adv_mfg, sizeof(adv_mfg)),
 };
 
 /* About 1 s between advertisements (TODO.md 4.1: tune for battery, faster after undocking). */
@@ -284,6 +348,20 @@ static void adv_start(void)
 	if (err && err != -EALREADY) {
 		LOG_ERR("advertising failed (%d)", err);
 	}
+}
+
+void ble_set_time_sync_wanted(bool want)
+{
+	uint8_t flags = want ? NB_ADV_FLAG_TIME_SYNC : 0;
+
+	k_mutex_lock(&adv_lock, K_FOREVER);
+	if (adv_mfg[3] != flags) {
+		adv_mfg[3] = flags;
+		LOG_INF("advertising: time sync %s", want ? "wanted" : "not needed");
+		/* -EAGAIN while connected (not advertising): adv_start() picks it up later. */
+		(void)bt_le_adv_update_data(ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
+	}
+	k_mutex_unlock(&adv_lock);
 }
 
 static void connected(struct bt_conn *conn, uint8_t err)
@@ -299,6 +377,10 @@ static void connected(struct bt_conn *conn, uint8_t err)
 static void disconnected(struct bt_conn *conn, uint8_t reason)
 {
 	LOG_INF("disconnected (0x%02x)", reason);
+	if (motion_notify) {
+		motion_notify = false; /* debug stream only while the app is connected and asks */
+		band_motion_stream(false);
+	}
 }
 
 static void recycled(void)

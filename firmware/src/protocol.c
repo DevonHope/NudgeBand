@@ -25,6 +25,12 @@ bool nb_alarm_cfg_valid(const struct nb_alarm_cfg *cfg)
 	       cfg->max_repeats <= 10;
 }
 
+bool nb_time_valid(const struct nb_time *t)
+{
+	return t->utc >= NB_TIME_MIN_UTC && t->tz_offset_min >= -12 * 60 &&
+	       t->tz_offset_min <= 14 * 60 && t->reserved == 0;
+}
+
 bool nb_name_valid(const uint8_t *buf, size_t len)
 {
 	if (len == 0 || len > NB_NAME_MAX) {
