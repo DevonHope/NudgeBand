@@ -25,6 +25,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import io.github.devonhope.nudgeband.protocol.BandName
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -42,6 +48,7 @@ fun BandScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
     val found by connection.found.collectAsStateWithLifecycle()
     val status by connection.status.collectAsStateWithLifecycle()
     val alarm by connection.alarm.collectAsStateWithLifecycle()
+    val bandName by connection.bandName.collectAsStateWithLifecycle()
     val useSim by vm.useSimulator.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -77,7 +84,7 @@ fun BandScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
         }
 
         when (val l = link) {
-            is LinkState.Connected -> ConnectedCard(l.name, status, alarm?.enabled == true, vm)
+            is LinkState.Connected -> ConnectedCard(bandName ?: l.name, bandName != null, status, alarm?.enabled == true, vm)
             is LinkState.Connecting -> Card(Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(24.dp))
@@ -125,10 +132,18 @@ fun BandScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ConnectedCard(name: String, status: BandStatus?, alarmOn: Boolean, vm: BandViewModel) {
+private fun ConnectedCard(name: String, canRename: Boolean, status: BandStatus?, alarmOn: Boolean, vm: BandViewModel) {
+    var renaming by remember { mutableStateOf(false) }
+    if (renaming) RenameDialog(name, onDismiss = { renaming = false }) {
+        renaming = false
+        vm.renameBand(it)
+    }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(name, style = MaterialTheme.typography.titleLarge)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                if (canRename) TextButton(onClick = { renaming = true }) { Text("Rename") }
+            }
             if (status == null) {
                 Text("Reading status...")
             } else {
@@ -187,4 +202,31 @@ fun InfoRow(label: String, value: String) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Text(value, style = MaterialTheme.typography.bodyMedium)
     }
+}
+
+@Composable
+private fun RenameDialog(current: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var text by remember { mutableStateOf(current) }
+    val problem = BandName.problem(text)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Name this band") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    isError = problem != null,
+                    supportingText = {
+                        Text(problem ?: "Kept on the band. Up to ${BandName.MAX_BYTES} letters.")
+                    },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(text) }, enabled = problem == null && text.trim() != current) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

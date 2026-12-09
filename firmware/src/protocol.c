@@ -24,3 +24,46 @@ bool nb_alarm_cfg_valid(const struct nb_alarm_cfg *cfg)
 	       cfg->pattern <= 2 && cfg->ramp_s <= 60 && cfg->buzz_s >= 5 && cfg->buzz_s <= 120 &&
 	       cfg->max_repeats <= 10;
 }
+
+bool nb_name_valid(const uint8_t *buf, size_t len)
+{
+	if (len == 0 || len > NB_NAME_MAX) {
+		return false;
+	}
+	for (size_t i = 0; i < len;) {
+		uint8_t c = buf[i];
+		size_t n;
+
+		if (c < 0x20 || c == 0x7F) {
+			return false; /* control character */
+		}
+		if (c < 0x80) {
+			n = 1;
+		} else if ((c & 0xE0) == 0xC0 && c >= 0xC2) {
+			n = 2;
+		} else if ((c & 0xF0) == 0xE0) {
+			n = 3;
+		} else if ((c & 0xF8) == 0xF0 && c <= 0xF4) {
+			n = 4;
+		} else {
+			return false;
+		}
+		if (i + n > len) {
+			return false;
+		}
+		for (size_t k = 1; k < n; k++) {
+			if ((buf[i + k] & 0xC0) != 0x80) {
+				return false;
+			}
+		}
+		if (n == 2 && buf[i + 1] < 0x80) {
+			return false;
+		}
+		/* C1 control characters U+0080-U+009F */
+		if (n == 2 && c == 0xC2 && buf[i + 1] < 0xA0) {
+			return false;
+		}
+		i += n;
+	}
+	return true;
+}

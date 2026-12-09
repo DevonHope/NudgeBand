@@ -39,6 +39,8 @@ class MockBand(
 
     private var time: TimeSync? = null
     private var alarm = AlarmConfig()
+    var name = "NudgeBand-SIM"
+        private set
     /** Like the firmware's flash copy: set once the app has written an alarm. */
     var alarmSaved = false
         private set
@@ -71,6 +73,7 @@ class MockBand(
         NudgeUuids.TIME -> (time ?: TimeSync(0, 0)).encode()
         NudgeUuids.ALARM -> alarm.encode()
         NudgeUuids.STATUS -> status().encode()
+        NudgeUuids.NAME -> BandName.encode(name)
         NudgeUuids.BATTERY_LEVEL -> byteArrayOf(batteryPercent.toByte())
         NudgeUuids.FIRMWARE_REVISION -> "$firmwareMajor.$firmwareMinor-sim".toByteArray()
         else -> throw IllegalArgumentException("not readable: $uuid")
@@ -96,6 +99,12 @@ class MockBand(
                     notifyStatus(); Att.OK
                 }
             }
+        }
+        NudgeUuids.NAME -> {
+            val n = BandName.decode(value)
+            if (value.size > BandName.MAX_BYTES) Att.INVALID_LENGTH
+            else if (BandName.problem(n) != null || n != n.trim()) Att.VALUE_NOT_ALLOWED
+            else { name = n; Att.OK }
         }
         NudgeUuids.CONTROL -> {
             val cmd = runCatching { ControlCommand.decode(value) }.getOrNull()

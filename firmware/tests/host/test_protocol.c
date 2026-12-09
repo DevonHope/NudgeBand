@@ -86,8 +86,31 @@ static void test_cfg(void)
 	CHECK(nb_log_epochs_per_packet(247) == 117);
 }
 
+#define NAME_OK(str) nb_name_valid((const uint8_t *)(str), sizeof(str) - 1)
+
+static void test_name(void)
+{
+	CHECK(NAME_OK("NudgeBand-1A2B"));
+	CHECK(NAME_OK("Devon's band"));
+	CHECK(NAME_OK("x"));
+	CHECK(NAME_OK("12345678901234567890"));          /* 20 bytes */
+	CHECK(!NAME_OK("123456789012345678901"));        /* 21 bytes */
+	CHECK(!nb_name_valid((const uint8_t *)"", 0));
+	CHECK(NAME_OK("Bande \xc3\xa9t\xc3\xa9"));       /* é, 2-byte UTF-8 */
+	CHECK(NAME_OK("\xe2\x8c\x9a band"));              /* watch emoji-ish, 3 bytes */
+	CHECK(NAME_OK("\xf0\x9f\x98\xb4"));              /* 4-byte emoji */
+	CHECK(!NAME_OK("a\nb"));                          /* control */
+	CHECK(!NAME_OK("a\x7f"));
+	CHECK(!NAME_OK("\xc2\x85"));                     /* C1 control */
+	CHECK(!NAME_OK("\xc3"));                          /* cut short */
+	CHECK(!NAME_OK("\xc3("));                         /* bad continuation */
+	CHECK(!NAME_OK("\xc0\xaf"));                     /* overlong */
+	CHECK(!NAME_OK("\xff"));
+}
+
 void test_protocol(void)
 {
+	test_name();
 	test_cfg();
 	test_alarm();
 }

@@ -137,6 +137,13 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() = _connection.value.disconnect()
 
+    /** Renames the connected band; the band keeps the name and advertises it. */
+    fun renameBand(name: String) = run("Band renamed to ${name.trim()}") {
+        val c = _connection.value
+        c.writeName(name)
+        if (!c.isSimulated) prefs.edit().putString(KEY_NAME, name.trim()).apply()
+    }
+
     /** Saves in the app, then on the band if connected; otherwise it goes on the next connect. */
     fun saveAlarm(config: AlarmConfig) = run(null) {
         storeAlarm(config, changedInApp = true)

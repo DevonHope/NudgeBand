@@ -17,6 +17,7 @@ import android.content.Context
 import android.os.Build
 import android.os.ParcelUuid
 import io.github.devonhope.nudgeband.protocol.AlarmConfig
+import io.github.devonhope.nudgeband.protocol.BandName
 import io.github.devonhope.nudgeband.protocol.BandStatus
 import io.github.devonhope.nudgeband.protocol.ControlCommand
 import io.github.devonhope.nudgeband.protocol.ControlResponse
@@ -55,6 +56,8 @@ class BleBandConnection(private val context: Context) : BandConnection {
     override val status: StateFlow<BandStatus?> = _status
     private val _alarm = MutableStateFlow<AlarmConfig?>(null)
     override val alarm: StateFlow<AlarmConfig?> = _alarm
+    private val _bandName = MutableStateFlow<String?>(null)
+    override val bandName: StateFlow<String?> = _bandName
 
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val adapter get() = manager?.adapter
@@ -72,8 +75,8 @@ class BleBandConnection(private val context: Context) : BandConnection {
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            val name = result.scanRecord?.deviceName ?: result.device.name ?: return
-            if (!name.startsWith(NudgeUuids.NAME_PREFIX)) return
+            // The scan filter already matches the NudgeBand service, so a renamed band shows too.
+            val name = result.scanRecord?.deviceName ?: result.device.name ?: NudgeUuids.NAME_PREFIX
             val band = FoundBand(name, result.device.address, result.rssi)
             _found.value = (_found.value.filter { it.address != band.address } + band).sortedByDescending { it.rssi }
         }
@@ -139,6 +142,8 @@ class BleBandConnection(private val context: Context) : BandConnection {
         write(NudgeUuids.TIME, TimeSync(now / 1000, offset).encode())
         _alarm.value = AlarmConfig.decode(read(NudgeUuids.ALARM))
         _status.value = BandStatus.decode(read(NudgeUuids.STATUS)) // now with the clock set
+        // Name characteristic: firmware 0.7+ only.
+        _bandName.value = if (hasCharacteristic(NudgeUuids.NAME)) BandName.decode(read(NudgeUuids.NAME)) else null
     }
 
     override fun disconnect() {
@@ -151,6 +156,7 @@ class BleBandConnection(private val context: Context) : BandConnection {
         gatt = null
         _status.value = null
         _alarm.value = null
+        _bandName.value = null
         pendingOp?.completeExceptionally(BandException("Disconnected"))
         pendingControl?.completeExceptionally(BandException("Disconnected"))
         logDone?.completeExceptionally(BandException("Disconnected"))
@@ -166,6 +172,12 @@ class BleBandConnection(private val context: Context) : BandConnection {
     override suspend fun writeAlarm(config: AlarmConfig) {
         write(NudgeUuids.ALARM, config.encode())
         _alarm.value = config
+    }
+
+    override suspend fun writeName(name: String) {
+        if (!hasCharacteristic(NudgeUuids.NAME)) throw BandException("Update the band's firmware (0.7+) to rename it")
+        write(NudgeUuids.NAME, BandName.encode(name))
+        _bandName.value = name.trim()
     }
 
     override suspend fun command(cmd: ControlCommand): ControlResult {
@@ -199,6 +211,9 @@ class BleBandConnection(private val context: Context) : BandConnection {
     }
 
     // ---- GATT plumbing ----
+
+    private fun hasCharacteristic(uuid: UUID) =
+        gatt?.getService(NudgeUuids.SERVICE)?.getCharacteristic(uuid) != null
 
     private fun characteristic(uuid: UUID): BluetoothGattCharacteristic {
         val service = gatt?.getService(NudgeUuids.SERVICE) ?: throw BandException("Not a NudgeBand (service missing)")

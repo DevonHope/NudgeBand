@@ -20,7 +20,7 @@ tested now.
 
 | Field | Value |
 | --- | --- |
-| Name (scan response) | `NudgeBand-XXXX` (last 2 bytes of the device address, hex) |
+| Name (scan response) | `NudgeBand-XXXX` (last 2 bytes of the device address, hex), or the name set through the Name characteristic |
 | Advertised service | NudgeBand service UUID (128-bit), in the advertising packet |
 | Interval | about 1 s when not connected (tune for battery later), faster for 30 s after leaving the dock |
 | Connectable | yes |
@@ -49,6 +49,7 @@ NudgeBand UUIDs share the base `a56eXXXX-a414-4c37-89d9-4dcc3036748e`:
 | Status | `0x0004` | read, notify | 18 |
 | Control point | `0x0005` | write, indicate | 1 to 20 |
 | Sleep log | `0x0006` | notify | up to MTU - 3 |
+| Name | `0x0007` | read, write (encrypted) | 1 to 20 (fw 0.7+) |
 
 The app asks for an ATT MTU of 247. Everything must still work at the default MTU of 23.
 
@@ -132,6 +133,14 @@ Write with response. The band answers each command with an **indication**:
 
 `LOG_READ` answers OK first, then streams Sleep log notifications, ending with an END packet.
 Until the flash log exists in the firmware, `LOG_READ` and `LOG_CLEAR` answer 1 (not supported).
+
+### Name (`0x0007`)
+
+The band's name, UTF-8, 1 to 20 bytes, no control characters (ATT `0x13` otherwise, `0x0D` if
+longer). The band keeps it in flash and advertises it as the complete local name in the scan
+response, from the next advertising start (after the current connection ends). Default:
+`NudgeBand-XXXX` from the last two bytes of the address. The app finds bands by the NudgeBand
+service UUID, not by name, so a renamed band still shows up.
 
 ### Sleep log (`0x0006`)
 

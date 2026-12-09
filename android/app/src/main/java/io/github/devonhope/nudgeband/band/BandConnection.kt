@@ -27,6 +27,8 @@ interface BandConnection {
     val found: StateFlow<List<FoundBand>>
     val status: StateFlow<BandStatus?>
     val alarm: StateFlow<AlarmConfig?>
+    /** The band's own name (firmware 0.7+); null if it has none to read. */
+    val bandName: StateFlow<String?>
 
     fun startScan()
     fun stopScan()
@@ -36,6 +38,8 @@ interface BandConnection {
     fun disconnect()
 
     suspend fun writeAlarm(config: AlarmConfig)
+    /** Renames the band (kept in its flash; advertised after it disconnects). */
+    suspend fun writeName(name: String)
     suspend fun command(cmd: ControlCommand): ControlResult
 
     /** Asks for the movement log from [fromUtc] (0 = everything) and waits for all of it. */
