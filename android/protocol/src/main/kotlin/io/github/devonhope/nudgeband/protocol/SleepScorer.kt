@@ -1,6 +1,6 @@
 package io.github.devonhope.nudgeband.protocol
 
-enum class SleepStage(val label: String) { NO_DATA("No data"), DEEP("Deep / still"), LIGHT("Light"), AWAKE("Awake") }
+enum class SleepStage(val label: String) { NO_DATA("No data"), DEEP("Still"), LIGHT("Restless"), AWAKE("Awake") }
 
 /**
  * Mirror of the firmware's smart-wake rule (docs/ble-protocol.md, "Smart-wake rule";

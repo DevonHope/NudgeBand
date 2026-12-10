@@ -344,6 +344,9 @@ static void log_thread(void *a, void *b, void *c)
 		}
 		LOG_INF("log read: %d nights, %u packets%s", nights, log_seq,
 			log_failed ? ", stopped (link lost?)" : "");
+		if (!log_failed) {
+			band_log_read_done();
+		}
 		bt_conn_unref(log_conn);
 		log_conn = NULL;
 		atomic_set(&log_busy, 0);
@@ -478,18 +481,28 @@ static void adv_start(void)
 	}
 }
 
-void ble_set_time_sync_wanted(bool want)
+static void adv_set_flag(uint8_t flag, bool on, const char *what)
 {
-	uint8_t flags = want ? NB_ADV_FLAG_TIME_SYNC : 0;
-
 	k_mutex_lock(&adv_lock, K_FOREVER);
+	uint8_t flags = on ? (adv_mfg[3] | flag) : (adv_mfg[3] & ~flag);
+
 	if (adv_mfg[3] != flags) {
 		adv_mfg[3] = flags;
-		LOG_INF("advertising: time sync %s", want ? "wanted" : "not needed");
+		LOG_INF("advertising: %s %s", what, on ? "on" : "off");
 		/* -EAGAIN while connected (not advertising): adv_start() picks it up later. */
 		(void)bt_le_adv_update_data(ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
 	}
 	k_mutex_unlock(&adv_lock);
+}
+
+void ble_set_time_sync_wanted(bool want)
+{
+	adv_set_flag(NB_ADV_FLAG_TIME_SYNC, want, "time sync wanted");
+}
+
+void ble_set_log_ready(bool ready)
+{
+	adv_set_flag(NB_ADV_FLAG_LOG_READY, ready, "new night to sync");
 }
 
 static void connected(struct bt_conn *conn, uint8_t err)

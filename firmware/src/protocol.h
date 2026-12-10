@@ -99,11 +99,13 @@ enum nb_state {
 /*
  * Advertising: manufacturer data (company 0xFFFF, the "no company" test id) "N", flags.
  * Flag bit 0 asks the paired phone to connect and set the time (clock unset or not synced for
- * NB_TIME_SYNC_EVERY_S). The app scans for it in the background.
+ * NB_TIME_SYNC_EVERY_S). Bit 1 (fw 0.10) says a finished night is saved that the phone hasn't read
+ * yet, so the app downloads it in the background. The app scans for both.
  */
 #define NB_ADV_COMPANY         0xFFFF
 #define NB_ADV_MAGIC           0x4E
 #define NB_ADV_FLAG_TIME_SYNC  0x01
+#define NB_ADV_FLAG_LOG_READY  0x02
 #define NB_TIME_SYNC_EVERY_S   (6u * 3600u)
 
 enum nb_wake_reason {

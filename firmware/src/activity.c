@@ -32,6 +32,11 @@ void activity_add(struct activity_acc *acc, const struct accel_sample *s, uint32
 	}
 }
 
+void activity_skip(struct activity_acc *acc)
+{
+	acc->have_prev = false;
+}
+
 uint16_t activity_end_epoch(struct activity_acc *acc)
 {
 	uint16_t a = (uint16_t)acc->sum;

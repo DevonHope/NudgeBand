@@ -22,7 +22,7 @@ tested now.
 | --- | --- |
 | Name (scan response) | `NudgeBand-XXXX` (last 2 bytes of the device address, hex), or the name set through the Name characteristic |
 | Advertised service | NudgeBand service UUID (128-bit), in the advertising packet |
-| Manufacturer data (fw 0.9+) | company `0xFFFF` (no-company test id), then `0x4E` ("N"), then u8 flags. Bit 0 = time sync wanted: clock unset, or not set for 6 h. In the advertising packet (27 of 31 bytes used) |
+| Manufacturer data (fw 0.9+) | company `0xFFFF` (no-company test id), then `0x4E` ("N"), then u8 flags. Bit 0 = time sync wanted: clock unset, or not set for 6 h. Bit 1 (fw 0.10) = a finished night is saved that the phone hasn't read. In the advertising packet (27 of 31 bytes used) |
 | Interval | about 1 s when not connected (tune for battery later), faster for 30 s after leaving the dock |
 | Connectable | yes |
 
@@ -33,6 +33,15 @@ The band can't connect to the phone, so it asks: while bit 0 is set, the app's b
 and this flag) wakes the app, which connects without opening, writes Time and disconnects. Any
 Time write clears the flag. A Time write that moves the clock by less than 2 minutes in the same
 time zone does not re-arm the alarm, so a sync in the night keeps the smart-wake history.
+
+### Background night sync (fw 0.10)
+
+When the band saves a night (1 h after the alarm time) it sets bit 1, and keeps it in flash
+(settings key `nb/logrdy`) until a `LOG_READ` has sent everything it was asked for (or `LOG_CLEAR`).
+The app's background scan matches bit 0 or bit 1. On bit 1 it connects with no screen open (bonded
+bands only, it never pairs), which also sets the clock, reads every saved night, merges them into
+the phone's store and rebuilds the sleep profile. The open app does the same on every connect and
+when Status leaves state 6 (done) while connected.
 
 ## Security
 

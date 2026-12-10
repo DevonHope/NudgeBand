@@ -79,11 +79,40 @@ static uint32_t window_s_locked(void)
 	return (alarm_cfg.flags & NB_ALARM_FLAG_SMARTWAKE) ? alarm_cfg.window_min * 60u : 0;
 }
 
+/*
+ * "New night to sync" (advertising flag bit 1, settings key "nb/logrdy"): set when a night is
+ * saved, cleared when the phone has read the log. Kept in flash so a reset doesn't lose it. Saved
+ * from the system workqueue, not from the log or main thread holding the lock.
+ */
+static atomic_t log_unread;
+
+static void log_unread_save_fn(struct k_work *w)
+{
+	uint8_t v = (uint8_t)atomic_get(&log_unread);
+	int err;
+
+	ARG_UNUSED(w);
+	err = settings_save_one("nb/logrdy", &v, sizeof(v));
+	if (err) {
+		LOG_WRN("night sync flag not saved (%d)", err);
+	}
+}
+static K_WORK_DEFINE(log_unread_save, log_unread_save_fn);
+
+static void set_log_unread(bool unread)
+{
+	if (atomic_set(&log_unread, unread) != (atomic_val_t)unread) {
+		k_work_submit(&log_unread_save);
+	}
+	ble_set_log_ready(unread);
+}
+
 static void close_night_locked(void)
 {
 	if (night_open) {
 		night_open = false;
 		sleeplog_store_end();
+		set_log_unread(true); /* ask the phone to come and get it */
 	}
 }
 
@@ -200,6 +229,14 @@ static int alarm_settings_set(const char *name, size_t len, settings_read_cb rea
 	if (strcmp(name, "night") == 0) {
 		return night_settings_set(len, read_cb, cb_arg);
 	}
+	if (strcmp(name, "logrdy") == 0) {
+		uint8_t v = 0;
+
+		if (len == sizeof(v) && read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
+			atomic_set(&log_unread, v != 0);
+		}
+		return 0;
+	}
 	if (strcmp(name, "alarm") != 0) {
 		return -ENOENT;
 	}
@@ -266,8 +303,14 @@ void band_set_night(const struct nb_night_cfg *cfg)
 	ble_status_changed();
 }
 
+void band_log_read_done(void)
+{
+	set_log_unread(false);
+}
+
 void band_log_clear(void)
 {
+	set_log_unread(false);
 	sleeplog_store_clear(band_now_utc());
 	ble_status_changed();
 }
@@ -712,6 +755,7 @@ int main(void)
 	(void)haptics_init();
 	err = accel_init();
 	(void)ble_init();
+	ble_set_log_ready(atomic_get(&log_unread) != 0); /* loaded from flash by ble_init() */
 	battery_refresh();
 
 	if (err == 0) {
@@ -725,6 +769,7 @@ int main(void)
 	epoch_end_ms = k_uptime_get() + EPOCH_S * 1000;
 	uint32_t epochs = 0;
 	bool streaming = false;
+	bool motor_was_on = false;
 
 	for (;;) {
 		/* The FIFO interrupt normally wakes us every 2 s; the timeout covers a missed one. */
@@ -747,8 +792,18 @@ int main(void)
 		int n = accel_read_fifo(batch, ARRAY_SIZE(batch));
 
 		if (n > 0) {
-			move_stop_batch(batch, n, haptics_busy());
-			activity_add(&acc, batch, (uint32_t)n);
+			bool motor_on = haptics_busy();
+
+			move_stop_batch(batch, n, motor_on);
+			/* The motor shakes the sensor like a moving arm: a buzz (test or alarm) must not
+			 * count as movement in the sleep log or for smart wake. The batch after it still
+			 * holds some of the shaking, so it is skipped too. */
+			if (motor_on || motor_was_on) {
+				activity_skip(&acc);
+			} else {
+				activity_add(&acc, batch, (uint32_t)n);
+			}
+			motor_was_on = motor_on;
 			if (streaming) {
 				ble_motion_send(batch, n);
 			}

@@ -24,4 +24,18 @@ class AdvertisingTest {
         }
         assertTrue(masked)
     }
+
+    @Test
+    fun logReadyFlag() {
+        assertTrue(Advertising.wantsLogSync(byteArrayOf(0x4E, 0x02)))
+        assertTrue(Advertising.wantsLogSync(byteArrayOf(0x4E, 0x03)))
+        assertFalse(Advertising.wantsLogSync(byteArrayOf(0x4E, 0x01)))
+        assertFalse(Advertising.wantsTimeSync(byteArrayOf(0x4E, 0x02)))
+        assertFalse(Advertising.wantsLogSync(null))
+        val data = byteArrayOf(0x4E, 0x02)
+        assertTrue(data.indices.all { i ->
+            (data[i].toInt() and Advertising.LOG_READY_FILTER_MASK[i].toInt()) ==
+                (Advertising.LOG_READY_FILTER_DATA[i].toInt() and Advertising.LOG_READY_FILTER_MASK[i].toInt())
+        })
+    }
 }

@@ -190,6 +190,14 @@ static void test_activity(void)
 	activity_add(&acc, s + 10, 10);
 	CHECK(activity_end_epoch(&acc) == 100 - ACTIVITY_DEADBAND_MG);
 
+	/* A buzz in between (motor shaking, skipped): no change is measured across the gap, so the
+	 * jump from 0 to 100 mg after it adds nothing. */
+	activity_reset(&acc);
+	activity_add(&acc, s, 10);
+	activity_skip(&acc);
+	activity_add(&acc, s + 10, 10);
+	CHECK(activity_end_epoch(&acc) == 0);
+
 	/* Saturates instead of wrapping. */
 	activity_reset(&acc);
 	for (uint32_t i = 0; i < 375; i++) {
