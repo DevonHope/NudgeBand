@@ -152,6 +152,11 @@ enum nb_cp_result {
 #define NB_LOG_DATA  0x01
 #define NB_LOG_EVENT 0x02
 #define NB_LOG_END   0x03
+/* fw 0.10, only when LOG_READ asks for them (flags bit 0): extra detail of the latest night, for
+ * tuning the smart wake and off-wrist detection. */
+#define NB_LOG_TUNE_CFG  0x04
+#define NB_LOG_TUNE_DATA 0x05
+#define NB_LOG_READ_FLAG_TUNING 0x01
 
 struct NB_PACKED nb_log_data_hdr {
 	uint8_t type;
@@ -182,6 +187,30 @@ enum nb_log_event_code {
 	NB_EV_NIGHT_STARTED = 8, /* arg: 1 at the set time, 2 after undocking, 3 automatic */
 };
 
+/* How the latest night was measured (one per LOG_READ with tuning). */
+struct NB_PACKED nb_log_tune_cfg {
+	uint8_t type;
+	uint16_t seq;
+	uint32_t start_utc;  /* first epoch, as in DATA */
+	uint16_t odr_x10;    /* accelerometer rate, Hz x 10 (125 = 12.5 Hz) */
+	uint8_t range_g;     /* full scale, g */
+	uint8_t mode;        /* 1 = low-power mode 1 (12-bit) */
+	uint8_t deadband_mg; /* ACTIVITY_DEADBAND_MG */
+	uint8_t temp_every;  /* epochs between temperature readings */
+};
+
+/* Per epoch: 3 bytes {active steps (0-255), largest step / 16 mg (0-255), temperature}. */
+struct NB_PACKED nb_log_tune_hdr {
+	uint8_t type;
+	uint16_t seq;
+	uint32_t first_epoch_utc;
+	uint8_t count;
+	/* followed by count x {u8 active, u8 max_step_16mg, u8 temp} */
+};
+
+/* Temperature byte: (C - 10) x 4, so 0.25 C steps from 10 C; 0xFF = not read this epoch. */
+#define NB_TUNE_TEMP_NONE 0xFF
+
 struct NB_PACKED nb_log_end {
 	uint8_t type;
 	uint16_t seq;
@@ -195,6 +224,8 @@ _Static_assert(sizeof(struct nb_night_cfg) == 8, "Night settings are 8 bytes");
 _Static_assert(sizeof(struct nb_log_data_hdr) == 9, "Log DATA header is 9 bytes");
 _Static_assert(sizeof(struct nb_log_event) == 9, "Log EVENT is 9 bytes");
 _Static_assert(sizeof(struct nb_log_end) == 5, "Log END is 5 bytes");
+_Static_assert(sizeof(struct nb_log_tune_cfg) == 13, "Log TUNE_CFG is 13 bytes");
+_Static_assert(sizeof(struct nb_log_tune_hdr) == 8, "Log TUNE_DATA header is 8 bytes");
 
 /* Defaults from the spec. */
 void nb_alarm_cfg_default(struct nb_alarm_cfg *cfg);

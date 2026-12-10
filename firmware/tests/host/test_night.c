@@ -6,6 +6,7 @@
 #include "movestop.h"
 #include "night.h"
 #include "sleeplog.h"
+#include "tunelog.h"
 #include "smartwake.h"
 #include "test.h"
 
@@ -244,10 +245,12 @@ static void test_night_log_survives_rearm(void)
 }
 
 void test_movestop(void);
+void test_tunelog(void);
 
 void test_night(void)
 {
 	test_movestop();
+	test_tunelog();
 	test_dismiss_in_window();
 	test_night_log_survives_rearm();
 	test_night_start();
@@ -363,4 +366,67 @@ void test_movestop(void)
 	for (int i = 0; i < 100; i++) {
 		CHECK(movestop_feed(&m, mbatch, 25, 0) != MOVESTOP_DONE);
 	}
+}
+
+/* Tuning detail of the latest night (src/tunelog.c). */
+static struct tunelog tl;
+
+void test_tunelog(void)
+{
+	uint8_t pkt[247];
+	uint32_t cursor = 0;
+	size_t len;
+
+	/* No night: nothing to send. */
+	tunelog_begin(&tl, 0);
+	CHECK(tunelog_next_packet(&tl, 247, &cursor, 0, 125, 2, 1, 20, pkt) == 0);
+
+	tunelog_begin(&tl, 1000000);
+	for (int i = 0; i < 200; i++) {
+		uint8_t temp = tunelog_temp_due(&tl) ? tunelog_temp_code(3350) : NB_TUNE_TEMP_NONE;
+
+		tunelog_add(&tl, (uint32_t)i * 2, (uint32_t)i * 40, temp);
+	}
+	CHECK(tl.n == 200);
+	CHECK(tl.e[0].temp == (3350 - 1000) / 25); /* 33.5 C */
+	CHECK(tl.e[1].temp == NB_TUNE_TEMP_NONE);
+	CHECK(tl.e[10].temp != NB_TUNE_TEMP_NONE);
+	CHECK(tl.e[199].active == 255);   /* 398 capped */
+	CHECK(tl.e[100].max_step == 250); /* 4000 mg / 16 */
+	CHECK(tl.e[199].max_step == 255); /* capped */
+	CHECK(tunelog_temp_code(500) == 0);
+	CHECK(tunelog_temp_code(9000) == 0xFE);
+
+	/* Config packet first, then data packets covering every epoch. */
+	cursor = 0;
+	len = tunelog_next_packet(&tl, 247, &cursor, 7, 125, 2, 1, 20, pkt);
+	CHECK(len == 13 && pkt[0] == NB_LOG_TUNE_CFG && pkt[1] == 7 && pkt[7] == 125 && pkt[9] == 2 &&
+	      pkt[12] == TUNELOG_TEMP_EVERY);
+	uint32_t total = 0;
+	uint32_t first_utc = 0;
+
+	while ((len = tunelog_next_packet(&tl, 247, &cursor, 8, 125, 2, 1, 20, pkt)) > 0) {
+		CHECK(pkt[0] == NB_LOG_TUNE_DATA);
+		CHECK(len == 8u + 3u * pkt[7] && len <= 244);
+		if (total == 0) {
+			first_utc = (uint32_t)pkt[3] | (uint32_t)pkt[4] << 8 | (uint32_t)pkt[5] << 16 |
+				    (uint32_t)pkt[6] << 24;
+			CHECK(pkt[8] == 0 && pkt[10] == tl.e[0].temp);
+		} else {
+			uint32_t utc = (uint32_t)pkt[3] | (uint32_t)pkt[4] << 8 |
+				       (uint32_t)pkt[5] << 16 | (uint32_t)pkt[6] << 24;
+
+			CHECK(utc == 1000000 + total * 30);
+		}
+		total += pkt[7];
+	}
+	CHECK(first_utc == 1000000);
+	CHECK(total == 200);
+
+	/* Full: stops at TUNELOG_MAX_EPOCHS. */
+	tunelog_begin(&tl, 5);
+	for (int i = 0; i < TUNELOG_MAX_EPOCHS + 5; i++) {
+		tunelog_add(&tl, 1, 1, 0);
+	}
+	CHECK(tl.n == TUNELOG_MAX_EPOCHS);
 }

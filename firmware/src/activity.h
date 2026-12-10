@@ -28,6 +28,9 @@ struct activity_acc {
 	struct accel_sample prev;
 	bool have_prev;
 	uint32_t sum; /* mg above the deadband, this epoch */
+	/* Tuning detail for this epoch (tunelog.h); cleared by activity_end_epoch(). */
+	uint32_t active;   /* sample steps above the deadband */
+	uint32_t max_step; /* largest step, mg */
 };
 
 void activity_reset(struct activity_acc *acc);

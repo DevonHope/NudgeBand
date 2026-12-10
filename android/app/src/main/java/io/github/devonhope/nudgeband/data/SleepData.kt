@@ -3,8 +3,10 @@ package io.github.devonhope.nudgeband.data
 import android.content.Context
 import android.util.Log
 import io.github.devonhope.nudgeband.band.BandConnection
+import io.github.devonhope.nudgeband.protocol.LogPacket
 import io.github.devonhope.nudgeband.protocol.SleepLog
 import io.github.devonhope.nudgeband.protocol.SleepProfile
+import io.github.devonhope.nudgeband.protocol.TuningNight
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -20,6 +22,7 @@ import java.util.TimeZone
 class SleepData private constructor(context: Context) {
     private val store = SleepStore(File(context.filesDir, "sleep-log.txt"))
     private val profileFile = File(context.filesDir, "sleep-profile.txt")
+    private val tuningDir = File(context.filesDir, "tuning")
     private val lock = Mutex()
 
     private val _history = MutableStateFlow(SleepLog(SleepStore.EPOCH_SECONDS, emptyList(), emptyList()))
@@ -48,6 +51,7 @@ class SleepData private constructor(context: Context) {
         return lock.withLock {
             loadLocked()
             val before = _history.value.epochs.size
+            log.tuning?.let { saveTuning(it, log) }
             val merged = store.merge(log)
             _history.value = merged
             rebuild(merged)
@@ -61,6 +65,29 @@ class SleepData private constructor(context: Context) {
         _history.value = SleepLog(SleepStore.EPOCH_SECONDS, emptyList(), emptyList())
         _profile.value = null
         loaded = true
+    }
+
+    /**
+     * The latest night's tuning detail, one CSV per night in files/tuning/ (last 30 kept), for
+     * tuning the smart wake and off-wrist detection: utc, activity, active steps, largest step (mg),
+     * temperature (C, empty when not read).
+     */
+    private fun saveTuning(t: TuningNight, log: SleepLog) {
+        runCatching {
+            val activity = log.epochs.associate { it.utc to it.activity }
+            val name = "night-${t.config.startUtc}.csv"
+            tuningDir.mkdirs()
+            File(tuningDir, name).bufferedWriter().use { w ->
+                val c = t.config
+                w.write("# odr_hz=${c.odrX10 / 10.0},range_g=${c.rangeG},mode=${c.mode},deadband_mg=${c.deadbandMg},temp_every=${c.tempEvery}\n")
+                w.write("utc,activity,active,max_step_mg,temp_c\n")
+                t.epochs.forEach { (utc, e) ->
+                    val a = activity[utc]?.let { if (it == LogPacket.NO_DATA) "" else it.toString() } ?: ""
+                    w.write("$utc,$a,${e.active},${e.maxStepMg},${e.tempC ?: ""}\n")
+                }
+            }
+            tuningDir.listFiles()?.sortedBy { it.name }?.dropLast(MAX_TUNING_FILES)?.forEach { it.delete() }
+        }.onFailure { Log.w(TAG, "tuning data not saved: ${it.message}") }
     }
 
     private fun rebuild(log: SleepLog): SleepProfile? {
@@ -81,6 +108,7 @@ class SleepData private constructor(context: Context) {
 
     companion object {
         private const val TAG = "NudgeBand"
+        private const val MAX_TUNING_FILES = 30
 
         @Volatile
         private var instance: SleepData? = null

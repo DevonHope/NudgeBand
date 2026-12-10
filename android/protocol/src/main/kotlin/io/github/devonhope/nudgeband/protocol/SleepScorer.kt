@@ -11,11 +11,13 @@ object SleepScorer {
     const val MIN_THRESHOLD_MG = 300
     const val MEDIAN_FACTOR = 3
     const val WARMUP_EPOCHS = 20
-    const val LOOKBACK_EPOCHS = 3
-    const val LIGHT_HITS = 2
+    /** 4 of the last 6 epochs (fw 0.10; was 2 of 3, which fired on turning over in the first real night). */
+    const val LOOKBACK_EPOCHS = 6
+    const val LIGHT_HITS = 4
 
     /** Display only: the band does not use "awake". */
     const val AWAKE_AVERAGE_MG = 3000
+    private const val AWAKE_SPAN = 3
 
     /**
      * Light-sleep threshold for each epoch, from the night so far (epochs up to and including it).
@@ -41,7 +43,7 @@ object SleepScorer {
         return if (n % 2 == 1) sorted[n / 2] else (sorted[n / 2 - 1] + sorted[n / 2]) / 2
     }
 
-    /** True if at least 2 of the last 3 epochs (from [firstAllowed] onward) reach [threshold]. */
+    /** True if at least 4 of the last 6 epochs (from [firstAllowed] onward) reach [threshold]. */
     fun isLight(activity: List<Int>, index: Int, threshold: Int, firstAllowed: Int = 0): Boolean {
         val from = maxOf(firstAllowed, index - LOOKBACK_EPOCHS + 1)
         val hits = (from..index).count { activity[it] != LogPacket.NO_DATA && activity[it] >= threshold }
@@ -54,7 +56,7 @@ object SleepScorer {
             if (activity[i] == LogPacket.NO_DATA) return@map SleepStage.NO_DATA
             val recent = (maxOf(0, i - LOOKBACK_EPOCHS + 1)..i).map { activity[it] }.filter { it != LogPacket.NO_DATA }
             when {
-                recent.size == LOOKBACK_EPOCHS && recent.average() >= AWAKE_AVERAGE_MG -> SleepStage.AWAKE
+                recent.size >= AWAKE_SPAN && recent.takeLast(AWAKE_SPAN).average() >= AWAKE_AVERAGE_MG -> SleepStage.AWAKE
                 isLight(activity, i, th[i]) -> SleepStage.LIGHT
                 else -> SleepStage.DEEP
             }

@@ -250,7 +250,12 @@ data class BandStatus(
 sealed class ControlCommand(val opcode: Int) {
     data class TestBuzz(val intensity: Int, val seconds: Int) : ControlCommand(OP_TEST_BUZZ)
     data object StopBuzz : ControlCommand(OP_STOP_BUZZ)
-    data class LogRead(val fromUtc: Long = 0) : ControlCommand(OP_LOG_READ)
+    /** [flags] (fw 0.10+ only; 0 sends the old 5-byte form): bit 0 = also the latest night's tuning detail. */
+    data class LogRead(val fromUtc: Long = 0, val flags: Int = 0) : ControlCommand(OP_LOG_READ) {
+        companion object {
+            const val FLAG_TUNING = 0x01
+        }
+    }
     data object LogClear : ControlCommand(OP_LOG_CLEAR)
     data object Dismiss : ControlCommand(OP_DISMISS)
     data object Identify : ControlCommand(OP_IDENTIFY)
@@ -259,7 +264,8 @@ sealed class ControlCommand(val opcode: Int) {
 
     fun encode(): ByteArray = when (this) {
         is TestBuzz -> ByteWriter(3).u8(opcode).u8(intensity).u8(seconds).bytes
-        is LogRead -> ByteWriter(5).u8(opcode).u32(fromUtc).bytes
+        is LogRead -> if (flags == 0) ByteWriter(5).u8(opcode).u32(fromUtc).bytes
+        else ByteWriter(6).u8(opcode).u32(fromUtc).u8(flags).bytes
         is TestAlarm -> ByteWriter(2).u8(opcode).u8(delaySeconds).bytes
         else -> byteArrayOf(opcode.toByte())
     }
@@ -279,7 +285,7 @@ sealed class ControlCommand(val opcode: Int) {
             return when (val op = r.u8()) {
                 OP_TEST_BUZZ -> TestBuzz(r.u8(), r.u8())
                 OP_STOP_BUZZ -> StopBuzz
-                OP_LOG_READ -> LogRead(r.u32())
+                OP_LOG_READ -> LogRead(r.u32(), if (r.remaining >= 1) r.u8() else 0)
                 OP_LOG_CLEAR -> LogClear
                 OP_DISMISS -> Dismiss
                 OP_IDENTIFY -> Identify

@@ -290,6 +290,7 @@ static void respond(struct bt_conn *conn, uint8_t opcode, enum nb_cp_result resu
 static atomic_t log_busy;
 static struct bt_conn *log_conn;
 static uint32_t log_from;
+static bool log_tuning; /* LOG_READ flags bit 0: also send the latest night's tuning detail */
 static uint16_t log_seq;
 static bool log_failed;
 static K_SEM_DEFINE(log_go, 0, 1);
@@ -337,6 +338,22 @@ static void log_thread(void *a, void *b, void *c)
 		log_failed = false;
 		int nights = sleeplog_store_for_each(log_from, log_send_night, NULL);
 
+		if (log_tuning && !log_failed) {
+			uint8_t pkt[247];
+			uint16_t mtu = MIN(bt_gatt_get_mtu(log_conn), sizeof(pkt) + 3);
+			uint32_t cursor = 0;
+			size_t len;
+
+			while (!log_failed &&
+			       (len = band_tune_next_packet(mtu, &cursor, log_seq, pkt)) > 0) {
+				if (log_send(pkt, len)) {
+					log_failed = true;
+				} else {
+					log_seq++;
+				}
+			}
+		}
+
 		if (!log_failed) {
 			size_t len = sleeplog_end_packet(log_seq, log_seq, end);
 
@@ -356,7 +373,7 @@ static void log_thread(void *a, void *b, void *c)
 /* 3 KB: settings/ZMS reads of a night (480-byte chunk buffers) run on this stack. */
 K_THREAD_DEFINE(log_tid, 3072, log_thread, NULL, NULL, NULL, 7, 0, 0);
 
-static enum nb_cp_result log_read_start(struct bt_conn *conn, uint32_t from_utc)
+static enum nb_cp_result log_read_start(struct bt_conn *conn, uint32_t from_utc, uint8_t flags)
 {
 	if (!log_notify) {
 		return NB_CP_NOT_READY; /* the app must turn on Sleep log notifications first */
@@ -366,6 +383,7 @@ static enum nb_cp_result log_read_start(struct bt_conn *conn, uint32_t from_utc)
 	}
 	log_conn = bt_conn_ref(conn);
 	log_from = from_utc;
+	log_tuning = (flags & NB_LOG_READ_FLAG_TUNING) != 0;
 	k_sem_give(&log_go);
 	return NB_CP_OK;
 }
@@ -408,7 +426,10 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
 		r = (len == 2) ? band_test_alarm(p[1]) : NB_CP_INVALID;
 		break;
 	case NB_CP_LOG_READ:
-		r = (len == 5) ? log_read_start(conn, sys_get_le32(&p[1])) : NB_CP_INVALID;
+		/* 5 bytes, or 6 with flags (fw 0.10: bit 0 = tuning detail too) */
+		r = (len == 5 || len == 6)
+			    ? log_read_start(conn, sys_get_le32(&p[1]), len == 6 ? p[5] : 0)
+			    : NB_CP_INVALID;
 		break;
 	case NB_CP_LOG_CLEAR:
 		r = atomic_get(&log_busy) ? NB_CP_BUSY : NB_CP_OK;

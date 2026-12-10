@@ -21,4 +21,7 @@ int accel_set_batch(uint8_t samples);
 /* Read every sample in the FIFO (up to max), in mg. Returns the count or a negative error. */
 int accel_read_fifo(struct accel_sample *out, int max);
 
+/* Sensor temperature in 1/100 C (the band's back sits on the skin, so this follows it slowly). */
+int accel_read_temp(int32_t *centi_c);
+
 #endif

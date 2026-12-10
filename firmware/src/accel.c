@@ -13,6 +13,7 @@ LOG_MODULE_REGISTER(accel, LOG_LEVEL_INF);
 
 #define ADDR 0x19
 
+#define REG_OUT_T_L     0x0D /* 12-bit temperature, left-aligned, 16 LSB/C, 0 = 25 C */
 #define REG_WHO_AM_I    0x0F
 #define WHO_AM_I_VALUE  0x44
 #define REG_CTRL1       0x20
@@ -103,4 +104,16 @@ int accel_read_fifo(struct accel_sample *out, int max)
 		out[i].z = (int16_t)(((int32_t)(int16_t)sys_get_le16(&raw[4]) >> 4) * 976 / 1000);
 	}
 	return n;
+}
+
+int accel_read_temp(int32_t *centi_c)
+{
+	uint8_t raw[2];
+	int err = i2c_burst_read(i2c_bus, ADDR, REG_OUT_T_L, raw, sizeof(raw));
+
+	if (err) {
+		return err;
+	}
+	*centi_c = 2500 + ((int32_t)(int16_t)sys_get_le16(raw) >> 4) * 100 / 16;
+	return 0;
 }

@@ -438,7 +438,9 @@ class BleBandConnection(private val context: Context, private val background: Bo
         assembler = asm
         logDone = done
         try {
-            val result = command(ControlCommand.LogRead(fromUtc))
+            // fw 0.10+ (has Night settings): ask for the latest night's tuning detail too.
+            val flags = if (hasCharacteristic(NudgeUuids.NIGHT)) ControlCommand.LogRead.FLAG_TUNING else 0
+            val result = command(ControlCommand.LogRead(fromUtc, flags))
             if (result != ControlResult.OK) throw BandException("Band said: ${result.label}")
             // Up to 7 nights (about 14 KB): seconds at MTU 247, a minute or more at MTU 23. Wait as
             // long as packets keep coming; give up after 15 s with none.

@@ -10,8 +10,11 @@ void smartwake_default_cfg(struct smartwake_cfg *cfg)
 	cfg->window_s = 30 * 60;
 	cfg->min_threshold = 300;
 	cfg->factor_x10 = 30;
-	cfg->confirm_epochs = 2;
-	cfg->confirm_span = 3;
+	/* 4 of the last 6 epochs (3 min). The first real night (2026-12-09/10) had about one 2-of-3
+	 * burst every 12 min while asleep (turning over), so 2 of 3 woke within minutes of the window
+	 * opening; 4 of 6 fired about once an hour, closer to the sleep-cycle rhythm. */
+	cfg->confirm_epochs = 4;
+	cfg->confirm_span = 6;
 }
 
 void smartwake_arm(struct smartwake *sw, const struct smartwake_cfg *cfg, uint32_t alarm_s)

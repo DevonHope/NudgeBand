@@ -15,20 +15,22 @@ class ScorerTest {
         assertEquals(300, SleepScorer.thresholds(gaps).last())
     }
 
-    @Test fun lightNeedsTwoOfLastThreeInsideWindow() {
+    @Test fun lightNeedsFourOfLastSixInsideWindow() {
         val epochs = (0 until 100).map { Epoch(it * 30L, 40) }.toMutableList()
         val alarm = 100 * 30L
         val cfg = AlarmConfig(enabled = true, windowMinutes = 30) // window = epochs 40..99
-        // One big epoch just before the window and one inside: must not count (only 1 inside).
-        epochs[39] = epochs[39].copy(activity = 900)
-        epochs[40] = epochs[40].copy(activity = 900)
+        // Three big epochs just before the window and one inside: only 1 inside counts.
+        for (i in 37..40) epochs[i] = epochs[i].copy(activity = 900)
         assertEquals(WakeReason.WINDOW_ENDED, AlarmSchedule.decideWake(epochs, alarm, cfg).reason)
-        // Two of three inside the window: wake after epoch 52.
-        epochs[50] = epochs[50].copy(activity = 900)
-        epochs[52] = epochs[52].copy(activity = 900)
+        // Turning over (two in a row) is not enough.
+        epochs[60] = epochs[60].copy(activity = 900)
+        epochs[61] = epochs[61].copy(activity = 900)
+        assertEquals(WakeReason.WINDOW_ENDED, AlarmSchedule.decideWake(epochs, alarm, cfg).reason)
+        // Four of six inside the window: wake after epoch 55.
+        for (i in listOf(50, 51, 53, 55)) epochs[i] = epochs[i].copy(activity = 900)
         val d = AlarmSchedule.decideWake(epochs, alarm, cfg)
         assertEquals(WakeReason.LIGHT_SLEEP, d.reason)
-        assertEquals(53 * 30L, d.utc)
+        assertEquals(56 * 30L, d.utc)
     }
 
     @Test fun windowZeroIsExact() {

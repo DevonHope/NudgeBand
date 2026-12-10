@@ -26,6 +26,7 @@
 #include "pmic.h"
 #include "sleeplog_store.h"
 #include "smartwake.h"
+#include "tunelog.h"
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
 
@@ -57,6 +58,7 @@ static uint32_t done_alarm_utc;     /* last alarm used up (woke, or dismissed in
 
 static struct smartwake sw;
 static struct activity_acc acc;
+static struct tunelog tune; /* tuning detail of the latest night (RAM only), under lock */
 
 static void repeat_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(repeat_work, repeat_fn);
@@ -155,6 +157,7 @@ static void open_night_locked(uint32_t now, enum night_reason why)
 	night_open = true;
 	state = NB_STATE_TRACKING;
 	sleeplog_store_begin(now - EPOCH_S); /* the epoch that just ended is the first one */
+	tunelog_begin(&tune, now - EPOCH_S);
 	sleeplog_store_event(now, NB_EV_NIGHT_STARTED, (uint8_t)why);
 	LOG_INF("night started (reason %d)", why);
 }
@@ -301,6 +304,16 @@ void band_set_night(const struct nb_night_cfg *cfg)
 	LOG_INF("night settings: flags %u, %02u:%02u, undock delay %u min", cfg->flags, cfg->hour,
 		cfg->minute, cfg->undock_delay_min);
 	ble_status_changed();
+}
+
+size_t band_tune_next_packet(uint16_t mtu, uint32_t *cursor, uint16_t seq, uint8_t *out)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	/* 12.5 Hz, +/-2 g, low-power mode 1: see accel.c */
+	size_t len = tunelog_next_packet(&tune, mtu, cursor, seq, 125, 2, 1, ACTIVITY_DEADBAND_MG, out);
+
+	k_mutex_unlock(&lock);
+	return len;
 }
 
 void band_log_read_done(void)
@@ -608,7 +621,9 @@ void band_identify(void)
 }
 
 /* Called once per epoch with that epoch's activity. */
-static void end_of_epoch(uint16_t activity)
+/* activity: the epoch's sum (ACTIVITY_NONE if the motor ran); active, max_step: tuning detail;
+ * temp: tunelog temperature byte (NB_TUNE_TEMP_NONE if it couldn't be read). */
+static void end_of_epoch(uint16_t activity, uint32_t active, uint32_t max_step, uint8_t temp)
 {
 	enum smartwake_result r;
 	uint32_t now;
@@ -636,6 +651,7 @@ static void end_of_epoch(uint16_t activity)
 	}
 	if (night_open) {
 		sleeplog_store_epoch(activity);
+		tunelog_add(&tune, active, max_step, tunelog_temp_due(&tune) ? temp : NB_TUNE_TEMP_NONE);
 	}
 	r = (now && night_open) ? smartwake_feed(&sw, now, activity) : SMARTWAKE_NONE;
 	if (state == NB_STATE_TRACKING && sw.armed && now + sw.cfg.window_s >= sw.alarm_s) {
@@ -770,6 +786,7 @@ int main(void)
 	uint32_t epochs = 0;
 	bool streaming = false;
 	bool motor_was_on = false;
+	bool motor_in_epoch = false;
 
 	for (;;) {
 		/* The FIFO interrupt normally wakes us every 2 s; the timeout covers a missed one. */
@@ -800,6 +817,7 @@ int main(void)
 			 * holds some of the shaking, so it is skipped too. */
 			if (motor_on || motor_was_on) {
 				activity_skip(&acc);
+				motor_in_epoch = true;
 			} else {
 				activity_add(&acc, batch, (uint32_t)n);
 			}
@@ -810,7 +828,17 @@ int main(void)
 		}
 		/* TODO(TODO.md 3.1): also mark epochs as "no data" while off the wrist (docked is done). */
 		while (k_uptime_get() >= epoch_end_ms) {
-			end_of_epoch(activity_end_epoch(&acc));
+			int32_t centi;
+			uint8_t temp = accel_read_temp(&centi) == 0 ? tunelog_temp_code(centi)
+								   : NB_TUNE_TEMP_NONE;
+			uint32_t active = acc.active;
+			uint32_t max_step = acc.max_step;
+			uint16_t a = activity_end_epoch(&acc);
+
+			/* A buzz shakes the sensor: log the epoch as "no data" (first real night: buzz
+			 * epochs showed as 0, which looks like deep stillness). */
+			end_of_epoch(motor_in_epoch ? ACTIVITY_NONE : a, active, max_step, temp);
+			motor_in_epoch = false;
 			epoch_end_ms += EPOCH_S * 1000;
 			ble_set_time_sync_wanted(time_sync_wanted());
 			/* Until there is a first reading, try again every epoch (30 s). */
