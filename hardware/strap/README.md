@@ -9,6 +9,10 @@
 
 ## Sewn straps
 
+- [`sewn-wrap-rev-a/`](sewn-wrap-rev-a/): **long thin stretch wrap with a pocket that encloses the pod on all sides** (envelope opening, ring + hook-and-loop closure, sizes XS to XL plus ankle and upper arm). The pod comes out of the pocket to dock.
+
+The two older sewn straps below
+
 Both fit the case rev A strap loops (16.6 x 2.2 mm slots, about 50 mm between the loop bars). Print the PDFs at 100% and check the 50 x 20 mm box.
 
 | File | Strap |
