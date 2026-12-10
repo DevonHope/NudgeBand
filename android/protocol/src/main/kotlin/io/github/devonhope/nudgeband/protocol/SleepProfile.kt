@@ -16,7 +16,7 @@ data class NightFacts(
     /** Median and 90th percentile of activity between onset and wake (mg per epoch). */
     val quietMedian: Int,
     val quiet90: Int,
-    /** Share of epochs between onset and wake that were restless (the band's light-sleep rule). */
+    /** Share of worn epochs between onset and wake in the Restless stage (as on the night card). */
     val restlessShare: Double,
     /** Spacing of restless spells, from the activity's autocorrelation; null if unclear. */
     val cycleMinutes: Int?,
@@ -131,9 +131,10 @@ data class SleepProfile(
             }
 
             val from = onsetIndex ?: 0
-            val asleep = (from..wakeIndex).filter { activity[it] != LogPacket.NO_DATA }
+            // Worn epochs only; "restless" is the same Restless stage the night card shows.
+            val asleep = (from..wakeIndex).filter { stages[it] != SleepStage.NO_DATA && stages[it] != SleepStage.OFF_WRIST }
             val values = asleep.map { activity[it] }.sorted()
-            val restless = asleep.count { stages[it] == SleepStage.LIGHT || stages[it] == SleepStage.AWAKE }
+            val restless = asleep.count { stages[it] == SleepStage.LIGHT }
             return NightFacts(
                 startUtc = epochs.first().utc,
                 onsetUtc = onsetIndex?.let { epochs[it].utc },

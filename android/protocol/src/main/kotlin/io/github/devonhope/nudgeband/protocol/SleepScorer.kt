@@ -1,6 +1,10 @@
 package io.github.devonhope.nudgeband.protocol
 
-enum class SleepStage(val label: String) { NO_DATA("No data"), DEEP("Still"), LIGHT("Restless"), AWAKE("Awake") }
+enum class SleepStage(val label: String) {
+    NO_DATA("No data"), DEEP("Still"), LIGHT("Restless"), AWAKE("Awake"),
+    /** App display only, rough: the movement floor dropped well below the night's (band taken off). */
+    OFF_WRIST("Off wrist"),
+}
 
 /**
  * Mirror of the firmware's smart-wake rule (docs/ble-protocol.md, "Smart-wake rule";
@@ -17,7 +21,19 @@ object SleepScorer {
 
     /** Display only: the band does not use "awake". */
     const val AWAKE_AVERAGE_MG = 3000
-    private const val AWAKE_SPAN = 3
+    /** Awake = the median of the last 5 epochs is 3000 or more: sustained movement. (Was the average
+     * of 3, which one big turn-over epoch spread over 3 epochs: 1 h 37 "awake" in the first real night.) */
+    private const val AWAKE_SPAN = 5
+
+    /**
+     * Off wrist (display only, until the band's temperature can confirm it): the median of the
+     * 21 epochs around an epoch is under 60 % of the night's median. First real night: worn and
+     * still about 460, off the wrist about 250. Only used when the night's median is at least
+     * [OFF_WRIST_MIN_FLOOR], so a very still sleeper isn't marked off.
+     */
+    private const val OFF_WRIST_SPAN = 10 // each side
+    private const val OFF_WRIST_PERCENT = 60
+    const val OFF_WRIST_MIN_FLOOR = 300
 
     /**
      * Light-sleep threshold for each epoch, from the night so far (epochs up to and including it).
@@ -50,13 +66,29 @@ object SleepScorer {
         return hits >= LIGHT_HITS
     }
 
+    /** True for epochs that look off the wrist (see [OFF_WRIST_PERCENT]). */
+    fun offWrist(activity: List<Int>): List<Boolean> {
+        val data = activity.filter { it != LogPacket.NO_DATA }.sorted()
+        if (data.isEmpty()) return activity.map { false }
+        val nightMedian = median(data)
+        if (nightMedian < OFF_WRIST_MIN_FLOOR) return activity.map { false }
+        val bar = nightMedian * OFF_WRIST_PERCENT / 100
+        return activity.indices.map { i ->
+            val around = (maxOf(0, i - OFF_WRIST_SPAN)..minOf(activity.size - 1, i + OFF_WRIST_SPAN))
+                .map { activity[it] }.filter { it != LogPacket.NO_DATA }.sorted()
+            activity[i] != LogPacket.NO_DATA && around.size > OFF_WRIST_SPAN && median(around) < bar
+        }
+    }
+
     fun stages(activity: List<Int>): List<SleepStage> {
         val th = thresholds(activity)
+        val off = offWrist(activity)
         return activity.indices.map { i ->
             if (activity[i] == LogPacket.NO_DATA) return@map SleepStage.NO_DATA
+            if (off[i]) return@map SleepStage.OFF_WRIST
             val recent = (maxOf(0, i - LOOKBACK_EPOCHS + 1)..i).map { activity[it] }.filter { it != LogPacket.NO_DATA }
             when {
-                recent.size >= AWAKE_SPAN && recent.takeLast(AWAKE_SPAN).average() >= AWAKE_AVERAGE_MG -> SleepStage.AWAKE
+                recent.size >= AWAKE_SPAN && median(recent.takeLast(AWAKE_SPAN).sorted()) >= AWAKE_AVERAGE_MG -> SleepStage.AWAKE
                 isLight(activity, i, th[i]) -> SleepStage.LIGHT
                 else -> SleepStage.DEEP
             }
@@ -70,6 +102,7 @@ object SleepScorer {
         val lightMinutes: Int,
         val awakeMinutes: Int,
         val noDataMinutes: Int,
+        val offWristMinutes: Int = 0,
     ) {
         val totalMinutes get() = ((endUtc - startUtc) / 60).toInt()
     }
@@ -84,6 +117,7 @@ object SleepScorer {
             lightMinutes = minutes(SleepStage.LIGHT),
             awakeMinutes = minutes(SleepStage.AWAKE),
             noDataMinutes = minutes(SleepStage.NO_DATA),
+            offWristMinutes = minutes(SleepStage.OFF_WRIST),
         )
     }
 }

@@ -17,6 +17,7 @@ object StageColors {
     val light = Color(0xFF7FA7FF)
     val awake = Color(0xFFF4B860)
     val noData = Color(0x33888888)
+    val offWrist = Color(0x66888888)
     val wake = Color(0xFFE57373)
 }
 

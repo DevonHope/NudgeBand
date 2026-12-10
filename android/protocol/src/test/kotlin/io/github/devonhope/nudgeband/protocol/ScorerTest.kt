@@ -37,4 +37,29 @@ class ScorerTest {
         val epochs = (0 until 10).map { Epoch(it * 30L, 5000) }
         assertEquals(WakeReason.EXACT_ALARM, AlarmSchedule.decideWake(epochs, 300, AlarmConfig(windowMinutes = 0)).reason)
     }
+
+    @Test fun oneBigEpochIsNotAwake() {
+        // Worn and still ~460, one turn-over epoch: not 3 minutes of "awake".
+        val a = List(60) { 460 }.toMutableList()
+        a[30] = 15000
+        val st = SleepScorer.stages(a)
+        assertEquals(0, st.count { it == SleepStage.AWAKE })
+        // Sustained movement is.
+        for (i in 40..44) a[i] = 5000
+        assertEquals(SleepStage.AWAKE, SleepScorer.stages(a)[44])
+    }
+
+    @Test fun lowFloorAfterTheNightIsOffWrist() {
+        // First real night: ~460 worn, then ~250 once the band was off the wrist.
+        val a = List(200) { 460 } + List(60) { 250 }
+        val st = SleepScorer.stages(a)
+        assertEquals(SleepStage.DEEP, st[100])
+        assertEquals(SleepStage.OFF_WRIST, st[240])
+        assertEquals(0, st.subList(0, 185).count { it == SleepStage.OFF_WRIST })
+        val s = SleepScorer.summarize(SleepLog(30, a.mapIndexed { i, v -> Epoch(i * 30L, v) }, emptyList()))
+        assertEquals(true, s.offWristMinutes in 25..35)
+        // A very still sleeper (floor under 300) is never marked off the wrist.
+        val still = List(200) { 50 } + List(60) { 10 }
+        assertEquals(0, SleepScorer.stages(still).count { it == SleepStage.OFF_WRIST })
+    }
 }

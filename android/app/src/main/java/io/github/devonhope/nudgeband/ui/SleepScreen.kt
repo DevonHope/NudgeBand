@@ -119,6 +119,7 @@ private fun NightDetail(night: SleepLog) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Legend(StageColors.awake, "Awake ${formatMinutes(summary.awakeMinutes)}")
+                if (summary.offWristMinutes > 0) Legend(StageColors.offWrist, "Off wrist ${formatMinutes(summary.offWristMinutes)}")
                 Legend(StageColors.wake, "Wake-up")
             }
             if (wake != null) {
@@ -152,7 +153,7 @@ private fun ProfileCard(p: SleepProfile) {
             p.typicalAsleepMinutes?.let { InfoRow("Typical sleep", formatMinutes(it)) }
             p.onsetSpreadMinutes?.let { InfoRow("Bedtime varies by", "about ${formatMinutes(it)}") }
             InfoRow("Restless spells come every", p.cycleMinutes?.let { formatMinutes(it) } ?: "not clear yet")
-            InfoRow("Restless share of the night", "${(p.restlessShare * 100).toInt()} %")
+            InfoRow("Restless share of sleep", "${(p.restlessShare * 100).toInt()} %")
             InfoRow("Quiet sleep movement", "${p.quietBaseline} mg")
             Text(
                 "From your last ${p.nightsUsed} nights, kept on this phone only. Later the band will use " +
@@ -186,6 +187,7 @@ private fun Hypnogram(night: SleepLog, stages: List<SleepStage>, windowUtc: Long
                 SleepStage.LIGHT -> StageColors.light to 0.7f
                 SleepStage.AWAKE -> StageColors.awake to 1f
                 SleepStage.NO_DATA -> StageColors.noData to 0.1f
+                SleepStage.OFF_WRIST -> StageColors.offWrist to 0.1f
             }
             val x = size.width * (e.utc - start) / span
             val h = size.height * level
