@@ -18,11 +18,15 @@ import java.util.TimeZone
  * Every night the app has downloaded, and the sleep profile learned from them. One copy for the
  * whole app process, so the open app and a background download (woken by the band's "new night"
  * advertising flag) share it. Nothing leaves the phone.
+ *
+ * The simulated band has its own copy (files starting "sim-"), so made-up nights never mix with
+ * real ones or reach the real profile (device test 2026-12-10).
  */
-class SleepData private constructor(context: Context) {
-    private val store = SleepStore(File(context.filesDir, "sleep-log.txt"))
-    private val profileFile = File(context.filesDir, "sleep-profile.txt")
-    private val tuningDir = File(context.filesDir, "tuning")
+class SleepData private constructor(context: Context, val simulated: Boolean) {
+    private val prefix = if (simulated) "sim-" else ""
+    private val store = SleepStore(File(context.filesDir, "${prefix}sleep-log.txt"))
+    private val profileFile = File(context.filesDir, "${prefix}sleep-profile.txt")
+    private val tuningDir = File(context.filesDir, "${prefix}tuning")
     private val lock = Mutex()
 
     private val _history = MutableStateFlow(SleepLog(SleepStore.EPOCH_SECONDS, emptyList(), emptyList()))
@@ -47,6 +51,7 @@ class SleepData private constructor(context: Context) {
      * profile. Returns how many epochs were new. Call off the main thread.
      */
     suspend fun downloadFrom(connection: BandConnection): Int {
+        check(connection.isSimulated == simulated) { "nights from this band belong in the other store" }
         val log = connection.downloadLog(0)
         return lock.withLock {
             loadLocked()
@@ -110,10 +115,16 @@ class SleepData private constructor(context: Context) {
         private const val TAG = "NudgeBand"
         private const val MAX_TUNING_FILES = 30
 
-        @Volatile
-        private var instance: SleepData? = null
+        private val instances = arrayOfNulls<SleepData>(2)
 
-        fun get(context: Context): SleepData =
-            instance ?: synchronized(this) { instance ?: SleepData(context.applicationContext).also { instance = it } }
+        /** The real band's nights, or the simulator's ([simulated]). */
+        @Synchronized
+        fun get(context: Context, simulated: Boolean = false): SleepData {
+            val i = if (simulated) 1 else 0
+            return instances[i] ?: SleepData(context.applicationContext, simulated).also { instances[i] = it }
+        }
+
+        /** The store that nights downloaded from [connection] belong in. */
+        fun forConnection(context: Context, connection: BandConnection): SleepData = get(context, connection.isSimulated)
     }
 }

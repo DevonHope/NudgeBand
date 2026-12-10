@@ -71,7 +71,7 @@ fun SleepScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
                 Text(
                     "No nights yet. Wear the band to bed: the phone fetches each night by itself about an hour " +
                         "after the alarm (or tap Sync while connected)." +
-                        if (connection.isSimulated) " With the simulator, tap \"Simulate last night\" on the Band tab first." else "",
+                        if (connection.isSimulated) " With the simulator, tap \"Simulate a night\" on the Band tab first (each tap adds the night before). Simulated nights are kept apart from real ones." else "",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }

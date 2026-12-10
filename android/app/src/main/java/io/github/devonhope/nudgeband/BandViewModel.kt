@@ -32,7 +32,11 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -42,8 +46,8 @@ import java.util.TimeZone
 
 class BandViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("nudgeband", Context.MODE_PRIVATE)
-    /** Stored nights and the sleep profile, shared with the background night sync. */
-    private val sleepData = SleepData.get(app)
+    /** Stored nights and profile of the band in use (real, or the simulator's own copy). */
+    private val sleepData: SleepData get() = SleepData.forConnection(getApplication(), _connection.value)
     private val simulated = SimulatedBandConnection()
     private val ble by lazy { BleBandConnection(app) }
 
@@ -60,9 +64,15 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy
 
-    val history: StateFlow<SleepLog> = sleepData.history
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val history: StateFlow<SleepLog> = _connection
+        .flatMapLatest { SleepData.forConnection(app, it).history }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SleepLog(SleepStore.EPOCH_SECONDS, emptyList(), emptyList()))
     /** Learned from every stored night (null until there is one). */
-    val profile: StateFlow<SleepProfile?> = sleepData.profile
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val profile: StateFlow<SleepProfile?> = _connection
+        .flatMapLatest { SleepData.forConnection(app, it).profile }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val savedBandName: String? get() = prefs.getString(KEY_NAME, null)
     val savedBandAddress: String? get() = prefs.getString(KEY_ADDRESS, null)
@@ -71,7 +81,12 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     val updater = AppUpdater(app)
 
     init {
-        viewModelScope.launch { withContext(Dispatchers.IO) { sleepData.load() } }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                SleepData.get(app, simulated = false).load()
+                SleepData.get(app, simulated = true).load()
+            }
+        }
         // The band saves a night 1 h after the alarm (leaves DONE): fetch it while connected.
         viewModelScope.launch {
             _connection.collectLatest { c ->
@@ -138,7 +153,7 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
             delay(1_500) // let the connect's own reads and writes finish
             val c = _connection.value
             if (c.link.value !is LinkState.Connected || _stopping.value) return@launch
-            runCatching { withContext(Dispatchers.IO) { sleepData.downloadFrom(c) } }
+            runCatching { withContext(Dispatchers.IO) { SleepData.forConnection(getApplication(), c).downloadFrom(c) } }
                 .onSuccess { new -> if (new > 0) _message.value = "Saved ${formatHours(new)} of sleep from the band" }
                 .onFailure { Log.w(TAG, "automatic night sync failed: ${it.message}") }
         }
@@ -482,7 +497,8 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
 
     fun syncLog() = run(null) {
         logSyncJob?.join() // an automatic sync may be running
-        val new = withContext(Dispatchers.IO) { sleepData.downloadFrom(_connection.value) }
+        val c = _connection.value
+        val new = withContext(Dispatchers.IO) { SleepData.forConnection(getApplication(), c).downloadFrom(c) }
         _message.value = if (new > 0) "Saved ${formatHours(new)} of new sleep" else "Up to date: no new nights on the band"
     }
 
