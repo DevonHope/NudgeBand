@@ -22,7 +22,7 @@ tested now.
 | --- | --- |
 | Name (scan response) | `NudgeBand-XXXX` (last 2 bytes of the device address, hex), or the name set through the Name characteristic |
 | Advertised service | NudgeBand service UUID (128-bit), in the advertising packet |
-| Manufacturer data (fw 0.9+) | company `0xFFFF` (no-company test id), then `0x4E` ("N"), then u8 flags. Bit 0 = time sync wanted: clock unset, or not set for 6 h. In the advertising packet (27 of 31 bytes used) |
+| Manufacturer data (fw 0.9+) | company `0xFFFF` (no-company test id), then `0x4E` ("N"), then u8 flags. Bit 0 = time sync wanted: clock unset, or not set for 6 h. Bit 1 (fw 0.10) = a finished night is saved that the phone hasn't read. In the advertising packet (27 of 31 bytes used) |
 | Interval | about 1 s when not connected (tune for battery later), faster for 30 s after leaving the dock |
 | Connectable | yes |
 
@@ -33,6 +33,15 @@ The band can't connect to the phone, so it asks: while bit 0 is set, the app's b
 and this flag) wakes the app, which connects without opening, writes Time and disconnects. Any
 Time write clears the flag. A Time write that moves the clock by less than 2 minutes in the same
 time zone does not re-arm the alarm, so a sync in the night keeps the smart-wake history.
+
+### Background night sync (fw 0.10)
+
+When the band saves a night (1 h after the alarm time) it sets bit 1, and keeps it in flash
+(settings key `nb/logrdy`) until a `LOG_READ` has sent everything it was asked for (or `LOG_CLEAR`).
+The app's background scan matches bit 0 or bit 1. On bit 1 it connects with no screen open (bonded
+bands only, it never pairs), which also sets the clock, reads every saved night, merges them into
+the phone's store and rebuilds the sleep profile. The open app does the same on every connect and
+when Status leaves state 6 (done) while connected.
 
 ## Security
 
@@ -146,7 +155,8 @@ night goes into the sleep log and into smart wake's threshold (the median of the
   window (so smart wake has a night even if the band stays on the dock).
 - The set time is the last one before the alarm: 22:30 for a 07:45 alarm is the evening before,
   00:30 is after midnight.
-- Epochs while the band is on the dock are logged as `0xFFFF` (no data) and left out of smart wake.
+- Epochs while the band is on the dock, or while the motor ran (test buzz or alarm), are logged as
+  `0xFFFF` (no data) and left out of smart wake. The motor shakes the sensor like a moving arm.
 - The night ends **1 hour after the alarm time**: then the band saves it and arms the next alarm.
   Dismissing (while buzzing, or early inside the wake window, which skips that alarm) only stops
   the alarm: Status goes to state 6 "alarm done" and the log keeps running until that reset.
@@ -182,7 +192,7 @@ Write with response. The band answers each command with an **indication**:
 | --- | --- | --- |
 | `0x01` | TEST_BUZZ | u8 intensity (motor drive 0 to 255, same scale as the alarm), u8 seconds (1 to 10) |
 | `0x02` | STOP_BUZZ | none |
-| `0x03` | LOG_READ | u32 from UTC (0 = everything stored) |
+| `0x03` | LOG_READ | u32 from UTC (0 = everything stored), then optional u8 flags (fw 0.10+): bit 0 = also send the latest night's tuning detail (TUNE packets) |
 | `0x04` | LOG_CLEAR | none |
 | `0x05` | DISMISS | none (stops today's alarm) |
 | `0x06` | IDENTIFY | none (blink the LED twice) |
@@ -254,8 +264,34 @@ N fits the MTU: N = (MTU - 3 - 9) / 2, so 5 at the default MTU of 23 and 117 at 
 | 1 | u16 | sequence |
 | 3 | u16 | number of packets sent before this one |
 
+**TUNE_CFG (`0x04`, fw 0.10, only with LOG_READ flags bit 0)**: how the latest night was measured.
+Sent after the nights, before END.
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | u8 | type = 4 |
+| 1 | u16 | sequence |
+| 3 | u32 | UTC of the night's first epoch |
+| 7 | u16 | accelerometer rate, Hz x 10 (125) |
+| 9 | u8 | range, g (2) |
+| 10 | u8 | mode (1 = low-power mode 1, 12-bit) |
+| 11 | u8 | deadband, mg (20) |
+| 12 | u8 | epochs between temperature readings (10 = 5 min) |
+
+**TUNE_DATA (`0x05`)**: per-epoch detail of the latest night (kept in RAM, lost on a reset).
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | u8 | type = 5 |
+| 1 | u16 | sequence |
+| 3 | u32 | UTC of the first epoch in this packet |
+| 7 | u8 | count n |
+| 8 + 3i | u8 | sample steps above the deadband (0-255) |
+| 9 + 3i | u8 | largest step / 16 mg (0-255) |
+| 10 + 3i | u8 | sensor temperature, (C - 10) x 4; `0xFF` = not read this epoch |
+
 The app checks that sequence numbers have no gaps and that the END count matches; if not, it asks
-again.
+again. It keeps each night's tuning detail as a CSV in its files (`tuning/night-<utc>.csv`).
 
 ### Motor check and buzz masking
 
@@ -290,8 +326,11 @@ to drive the simulated band, so change both together.
 1. Each 30 s epoch, take the activity value (epochs with no data are skipped).
 2. **Threshold** = max(300, 3 x the median activity of the night so far). While the night has fewer
    than 20 epochs, the threshold is just 300.
-3. **Light sleep** = at least 2 of the last 3 epochs are at or above the threshold. For waking, those
-   epochs must be inside the wake window.
+3. **Light sleep** = at least 4 of the last 6 epochs (3 min) are at or above the threshold. For
+   waking, those epochs must be inside the wake window. (fw 0.10; was 2 of 3. In the first real night,
+   worn and still read about 460, so the threshold was about 1400, and turning over gave a 2-of-3
+   burst about every 12 min, which woke within minutes of the window opening. 4 of 6 fired about
+   once an hour.)
 4. Wake at the first light-sleep epoch in the window; otherwise wake at the alarm time.
 5. Smart wake off, or a window of 0, means an exact alarm at the set time.
 

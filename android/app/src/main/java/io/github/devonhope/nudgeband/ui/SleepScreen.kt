@@ -42,6 +42,7 @@ import io.github.devonhope.nudgeband.BandViewModel
 import io.github.devonhope.nudgeband.band.LinkState
 import io.github.devonhope.nudgeband.protocol.LogEventKind
 import io.github.devonhope.nudgeband.protocol.SleepLog
+import io.github.devonhope.nudgeband.protocol.SleepProfile
 import io.github.devonhope.nudgeband.protocol.SleepScorer
 import io.github.devonhope.nudgeband.protocol.SleepStage
 
@@ -51,6 +52,7 @@ fun SleepScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
     val link by connection.link.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
+    val profile by vm.profile.collectAsStateWithLifecycle()
     val nights = remember(history) { history.nights().reversed() }
     var selected by rememberSaveable { mutableIntStateOf(0) }
 
@@ -67,13 +69,15 @@ fun SleepScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
         if (nights.isEmpty()) {
             item {
                 Text(
-                    "No nights yet. Wear the band to bed, then connect and tap Sync in the morning." +
-                        if (connection.isSimulated) " With the simulator, tap \"Simulate last night\" on the Band tab first." else "",
+                    "No nights yet. Wear the band to bed: the phone fetches each night by itself about an hour " +
+                        "after the alarm (or tap Sync while connected)." +
+                        if (connection.isSimulated) " With the simulator, tap \"Simulate a night\" on the Band tab first (each tap adds the night before). Simulated nights are kept apart from real ones." else "",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
         } else {
             val night = nights[selected.coerceIn(nights.indices)]
+            profile?.let { p -> item { ProfileCard(p) } }
             item { NightDetail(night) }
             item { Text("All nights", style = MaterialTheme.typography.titleMedium) }
             items(nights.indices.toList()) { i ->
@@ -105,16 +109,17 @@ private fun NightDetail(night: SleepLog) {
             Hypnogram(
                 night, stages, windowStart?.utc, wake?.utc,
                 Modifier.fillMaxWidth().height(120.dp).semantics {
-                    contentDescription = "Sleep chart: ${formatMinutes(summary.deepMinutes)} deep, " +
-                        "${formatMinutes(summary.lightMinutes)} light"
+                    contentDescription = "Sleep chart: ${formatMinutes(summary.deepMinutes)} still, " +
+                        "${formatMinutes(summary.lightMinutes)} restless"
                 },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Legend(StageColors.deep, "Deep ${formatMinutes(summary.deepMinutes)}")
-                Legend(StageColors.light, "Light ${formatMinutes(summary.lightMinutes)}")
+                Legend(StageColors.deep, "Still ${formatMinutes(summary.deepMinutes)}")
+                Legend(StageColors.light, "Restless ${formatMinutes(summary.lightMinutes)}")
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Legend(StageColors.awake, "Awake ${formatMinutes(summary.awakeMinutes)}")
+                if (summary.offWristMinutes > 0) Legend(StageColors.offWrist, "Off wrist ${formatMinutes(summary.offWristMinutes)}")
                 Legend(StageColors.wake, "Wake-up")
             }
             if (wake != null) {
@@ -123,6 +128,36 @@ private fun NightDetail(night: SleepLog) {
             }
             Text(
                 "Stages are an estimate from movement only, not a medical measurement.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+/** "Your sleep": the profile learned from every stored night, rebuilt after each download. */
+@Composable
+private fun ProfileCard(p: SleepProfile) {
+    fun clock(m: Int?) = m?.let { formatTime(it / 60, it % 60) } ?: "not clear yet"
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Your sleep", style = MaterialTheme.typography.titleLarge)
+            if (!p.ready) {
+                Text(
+                    "Learning from ${p.nightsUsed} of ${SleepProfile.MIN_NIGHTS} nights so far. " +
+                        "It fills in after a few more nights.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            InfoRow("Usually asleep by", clock(p.typicalOnsetMinute))
+            InfoRow("Usually up at", clock(p.typicalWakeMinute))
+            p.typicalAsleepMinutes?.let { InfoRow("Typical sleep", formatMinutes(it)) }
+            p.onsetSpreadMinutes?.let { InfoRow("Bedtime varies by", "about ${formatMinutes(it)}") }
+            InfoRow("Restless spells come every", p.cycleMinutes?.let { formatMinutes(it) } ?: "not clear yet")
+            InfoRow("Restless share of sleep", "${(p.restlessShare * 100).toInt()} %")
+            InfoRow("Quiet sleep movement", "${p.quietBaseline} mg")
+            Text(
+                "From your last ${p.nightsUsed} nights, kept on this phone only. Later the band will use " +
+                    "it to tune the smart wake.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -152,6 +187,7 @@ private fun Hypnogram(night: SleepLog, stages: List<SleepStage>, windowUtc: Long
                 SleepStage.LIGHT -> StageColors.light to 0.7f
                 SleepStage.AWAKE -> StageColors.awake to 1f
                 SleepStage.NO_DATA -> StageColors.noData to 0.1f
+                SleepStage.OFF_WRIST -> StageColors.offWrist to 0.1f
             }
             val x = size.width * (e.utc - start) / span
             val h = size.height * level

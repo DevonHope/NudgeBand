@@ -49,6 +49,9 @@ object TimeSyncScan {
     @Volatile
     var appInForeground = false
 
+    /** Downloads in the background: at most one at a time. */
+    private val nightSyncBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+
     private fun pendingIntent(context: Context): PendingIntent {
         val intent = Intent(context, TimeSyncReceiver::class.java).setPackage(context.packageName)
         // Mutable: the system adds the scan results to it.
@@ -62,14 +65,17 @@ object TimeSyncScan {
     fun register(context: Context, address: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return // PendingIntent scans: Android 8+
         val scanner = context.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeScanner ?: return
-        val filter = ScanFilter.Builder()
-            .setDeviceAddress(address)
-            .setManufacturerData(Advertising.COMPANY_ID, Advertising.TIME_SYNC_FILTER_DATA, Advertising.TIME_SYNC_FILTER_MASK)
-            .build()
+        // Either flag wakes the app: "set my clock" or (fw 0.10) "a new night is saved".
+        val filters = listOf(
+            Advertising.TIME_SYNC_FILTER_DATA to Advertising.TIME_SYNC_FILTER_MASK,
+            Advertising.LOG_READY_FILTER_DATA to Advertising.LOG_READY_FILTER_MASK,
+        ).map { (data, mask) ->
+            ScanFilter.Builder().setDeviceAddress(address).setManufacturerData(Advertising.COMPANY_ID, data, mask).build()
+        }
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_POWER).build()
         runCatching {
             scanner.stopScan(pendingIntent(context))
-            val err = scanner.startScan(listOf(filter), settings, pendingIntent(context))
+            val err = scanner.startScan(filters, settings, pendingIntent(context))
             Log.i(TAG, "background time-sync scan for $address: ${if (err == 0) "on" else "error $err"}")
         }.onFailure { Log.w(TAG, "background time-sync scan failed: ${it.message}") }
     }
@@ -164,6 +170,34 @@ object TimeSyncScan {
         } finally {
             runCatching { gatt.disconnect() }
             runCatching { gatt.close() }
+        }
+    }
+
+    /**
+     * The band saved a night (advertising flag bit 1): connect with no screen open, set the
+     * clock, download every saved night into the phone's store and rebuild the sleep profile.
+     * Reading the log clears the band's flag. Never pairs.
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun syncNights(context: Context, device: BluetoothDevice): Boolean {
+        if (device.bondState != BluetoothDevice.BOND_BONDED) {
+            Log.i(TAG, "night sync: band not paired with this phone, skipping")
+            return false
+        }
+        if (!nightSyncBusy.compareAndSet(false, true)) return false
+        val band = io.github.devonhope.nudgeband.band.BleBandConnection(context, background = true)
+        return try {
+            band.connect(io.github.devonhope.nudgeband.band.FoundBand("NudgeBand", device.address, 0))
+            markSynced(context) // connecting set the clock too
+            val new = io.github.devonhope.nudgeband.data.SleepData.get(context).downloadFrom(band)
+            Log.i(TAG, "night sync: done in the background, $new new epochs")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "night sync failed: ${e.message}")
+            false
+        } finally {
+            band.close()
+            nightSyncBusy.set(false)
         }
     }
 }

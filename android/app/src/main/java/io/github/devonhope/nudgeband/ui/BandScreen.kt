@@ -201,7 +201,7 @@ private fun SimulatorCard(vm: BandViewModel, connected: Boolean) {
                 style = MaterialTheme.typography.bodySmall,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = vm::simulateNight, enabled = connected) { Text("Simulate last night") }
+                Button(onClick = vm::simulateNight, enabled = connected) { Text("Simulate a night") }
                 OutlinedButton(onClick = { sim.toggleDock() }, enabled = connected) { Text("Dock / undock") }
             }
         }

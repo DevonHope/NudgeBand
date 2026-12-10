@@ -46,11 +46,20 @@ static uint16_t calm_with_rare_noise(uint32_t t)
 	return (t / EPOCH) % 17 == 0 ? 40 : 5;
 }
 
-/* Turning over 10 min into the window: 3 busy epochs. */
+/* Surfacing 10 min into the window: 5 busy epochs (2.5 min). */
 #define MOVE_AT (ALARM - 20u * 60u)
 static uint16_t moves_in_window(uint32_t t)
 {
-	return (t >= MOVE_AT && t < MOVE_AT + 3 * EPOCH) ? 2000 : 10;
+	return (t >= MOVE_AT && t < MOVE_AT + 5 * EPOCH) ? 2000 : 10;
+}
+
+/* First real night (2026-12-09/10): worn and still about 460, with turning-over bursts of two
+ * epochs every 12 min all night. Not light sleep (2 of 3 woke on these). */
+static uint16_t turning_over(uint32_t t)
+{
+	uint32_t i = (t / EPOCH) % 24;
+
+	return i == 0 ? 2037 : i == 1 ? 4898 : 460;
 }
 
 /* Lots of movement, but all of it before the window opens. */
@@ -68,7 +77,7 @@ static uint16_t single_twitch(uint32_t t)
 /* Restless sleeper: 400 every epoch all night (above the 300 floor), real move 5 min before. */
 static uint16_t restless(uint32_t t)
 {
-	if (t >= ALARM - 5u * 60u && t < ALARM - 5u * 60u + 2 * EPOCH) {
+	if (t >= ALARM - 5u * 60u && t < ALARM - 5u * 60u + 4 * EPOCH) {
 		return 3000;
 	}
 	return 400;
@@ -91,8 +100,12 @@ static void test_smartwake(void)
 
 	t = run_night(moves_in_window, &why);
 	CHECK(why == SMARTWAKE_LIGHT_SLEEP);
-	/* epoch ending at MOVE_AT + EPOCH is the first busy one; the second confirms */
-	CHECK(t == MOVE_AT + EPOCH * 1);
+	/* epoch ending at MOVE_AT is the first busy one; the fourth (4 of 6) confirms */
+	CHECK(t == MOVE_AT + EPOCH * 3);
+
+	t = run_night(turning_over, &why);
+	CHECK(why == SMARTWAKE_DEADLINE);
+	CHECK(t == ALARM);
 
 	t = run_night(moves_before_window, &why);
 	CHECK(why == SMARTWAKE_DEADLINE);
@@ -110,14 +123,16 @@ static void test_smartwake(void)
 	smartwake_disarm(&sw);
 	CHECK(smartwake_feed(&sw, ALARM + 10, 9999) == SMARTWAKE_NONE);
 
-	/* Armed late (inside the window, no history): two busy epochs still wake. */
+	/* Armed late (inside the window, no history): four busy epochs still wake. */
 	{
 		struct smartwake_cfg cfg;
 
 		smartwake_default_cfg(&cfg);
 		smartwake_arm(&sw, &cfg, ALARM);
 		CHECK(smartwake_feed(&sw, ALARM - 600, 1000) == SMARTWAKE_NONE);
-		CHECK(smartwake_feed(&sw, ALARM - 570, 1000) == SMARTWAKE_LIGHT_SLEEP);
+		CHECK(smartwake_feed(&sw, ALARM - 570, 1000) == SMARTWAKE_NONE);
+		CHECK(smartwake_feed(&sw, ALARM - 540, 1000) == SMARTWAKE_NONE);
+		CHECK(smartwake_feed(&sw, ALARM - 510, 1000) == SMARTWAKE_LIGHT_SLEEP);
 	}
 
 	/* Log keeps the night for the app, capped at SMARTWAKE_MAX_EPOCHS. */
@@ -175,7 +190,9 @@ static void test_activity(void)
 	fill(s, 10, 0, 0, 1000);
 	fill(s + 10, 10, 100, 0, 1000);
 	activity_add(&acc, s, 20);
+	CHECK(acc.active == 1 && acc.max_step == 100); /* tuning detail */
 	CHECK(activity_end_epoch(&acc) == 100 - ACTIVITY_DEADBAND_MG);
+	CHECK(acc.active == 0 && acc.max_step == 0);
 
 	/* Split over two calls gives the same as one call. */
 	activity_reset(&acc);
@@ -189,6 +206,14 @@ static void test_activity(void)
 	CHECK(activity_end_epoch(&acc) == 0);
 	activity_add(&acc, s + 10, 10);
 	CHECK(activity_end_epoch(&acc) == 100 - ACTIVITY_DEADBAND_MG);
+
+	/* A buzz in between (motor shaking, skipped): no change is measured across the gap, so the
+	 * jump from 0 to 100 mg after it adds nothing. */
+	activity_reset(&acc);
+	activity_add(&acc, s, 10);
+	activity_skip(&acc);
+	activity_add(&acc, s + 10, 10);
+	CHECK(activity_end_epoch(&acc) == 0);
 
 	/* Saturates instead of wrapping. */
 	activity_reset(&acc);

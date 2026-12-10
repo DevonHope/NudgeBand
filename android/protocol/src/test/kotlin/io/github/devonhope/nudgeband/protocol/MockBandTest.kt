@@ -68,6 +68,23 @@ class MockBandTest {
         assertNotNull(log.events.firstOrNull { it.kind == LogEventKind.WINDOW_STARTED })
     }
 
+    @Test fun eachSimulatedNightIsADayEarlier() {
+        val (b, got) = band()
+        b.write(NudgeUuids.TIME, TimeSync(now, offset).encode())
+        b.write(NudgeUuids.ALARM, AlarmConfig(enabled = true, days = 0x7F).encode())
+        val first = b.simulateNight()
+        val second = b.simulateNight()
+        val third = b.simulateNight()
+        assertTrue(first.utc - second.utc in 23 * 3600L..25 * 3600L, "second night ${first.utc - second.utc} s earlier")
+        assertTrue(second.utc - third.utc in 23 * 3600L..25 * 3600L)
+        got.clear()
+        b.write(NudgeUuids.CONTROL, ControlCommand.LogRead().encode())
+        val asm = LogAssembler()
+        got.drop(1).forEach { (_, v) -> asm.add(v) }
+        assertEquals(3, asm.result().nights().size)
+        assertTrue(SleepProfile.build(asm.result(), offset, now).ready)
+    }
+
     @Test fun exactAlarmWhenSmartWakeOff() {
         val (b, _) = band()
         b.write(NudgeUuids.TIME, TimeSync(now, offset).encode())

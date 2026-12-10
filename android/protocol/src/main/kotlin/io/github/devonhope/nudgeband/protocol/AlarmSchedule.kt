@@ -34,7 +34,7 @@ object AlarmSchedule {
 
     /**
      * Decides when the band would have woken you, given a night of epochs and the alarm time,
-     * using the firmware's rule: the first epoch in the window where 2 of the last 3 window epochs
+     * using the firmware's rule: the first epoch in the window where 4 of the last 6 window epochs
      * reach the night's threshold; otherwise the alarm time.
      */
     fun decideWake(epochs: List<Epoch>, alarmUtc: Long, config: AlarmConfig): WakeDecision {

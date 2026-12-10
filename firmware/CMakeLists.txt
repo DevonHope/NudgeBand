@@ -29,4 +29,5 @@ target_sources(app PRIVATE
 	src/night.c
 	src/movestop.c
 	src/sleeplog.c
+	src/tunelog.c
 )

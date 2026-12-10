@@ -210,12 +210,16 @@ class MockBand(
         notifyStatus()
     }
 
+    private var nightsSimulated = 0
+
     /**
      * Pretends the band was worn last night: fills the log with a made-up night that ends at the
-     * most recent alarm time, and runs the smart-wake rule over it, as the firmware would.
+     * most recent alarm time, and runs the smart-wake rule over it, as the firmware would. Each
+     * further call adds the night before the earliest one so far, so a few taps give a few nights.
      */
     fun simulateNight(hours: Double = 7.5): AlarmSchedule.WakeDecision {
-        val alarmUtc = AlarmSchedule.previousAlarmUtc(alarm, clock(), offsetMinutes)
+        val alarmUtc = AlarmSchedule.previousAlarmUtc(alarm, clock() - nightsSimulated * 86_400L, offsetMinutes)
+        nightsSimulated++
         val epochSeconds = SleepScorer.EPOCH_SECONDS
         val start = alarmUtc - (hours * 3600).toLong()
         val night = mutableListOf<Epoch>()
@@ -233,7 +237,7 @@ class MockBand(
         repeat(6) {
             kept += Epoch(after, 4000 + random.nextInt(4000)); after += epochSeconds
         }
-        epochs.removeAll { it.utc >= start }
+        epochs.removeAll { it.utc >= start && it.utc < alarmUtc + 15 * 60 }
         epochs += kept
         val windowStart = alarmUtc - alarm.windowMinutes * 60L
         events += LogPacket.Event(0, windowStart, LogEventKind.WINDOW_STARTED)

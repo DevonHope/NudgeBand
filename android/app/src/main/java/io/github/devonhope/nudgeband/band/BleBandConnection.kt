@@ -59,7 +59,11 @@ import java.util.UUID
  * checked by the UI before any call here.
  */
 @SuppressLint("MissingPermission")
-class BleBandConnection(private val context: Context) : BandConnection {
+/**
+ * [background]: used by the background night sync with no screen open. It never pairs or removes
+ * a bond (that needs the user), it just gives up.
+ */
+class BleBandConnection(private val context: Context, private val background: Boolean = false) : BandConnection {
     override val isSimulated = false
     private val _link = MutableStateFlow<LinkState>(LinkState.Disconnected)
     override val link: StateFlow<LinkState> = _link
@@ -170,7 +174,7 @@ class BleBandConnection(private val context: Context) : BandConnection {
                 when {
                     // The phone still has a bond the band no longer knows (band erased or
                     // reflashed): drop the phone's side and pair again, once.
-                    !clearedBond && device.bondState == BluetoothDevice.BOND_BONDED && isAuthFailure(e) -> {
+                    !background && !clearedBond && device.bondState == BluetoothDevice.BOND_BONDED && isAuthFailure(e) -> {
                         clearedBond = true
                         Log.w(TAG, "stale bond on the phone: removing it and pairing again")
                         if (!removeBond(device)) fail("Forget the band in Android's Bluetooth settings, then connect again")
@@ -443,7 +447,9 @@ class BleBandConnection(private val context: Context) : BandConnection {
         assembler = asm
         logDone = done
         try {
-            val result = command(ControlCommand.LogRead(fromUtc))
+            // fw 0.10+ (has Night settings): ask for the latest night's tuning detail too.
+            val flags = if (hasCharacteristic(NudgeUuids.NIGHT)) ControlCommand.LogRead.FLAG_TUNING else 0
+            val result = command(ControlCommand.LogRead(fromUtc, flags))
             if (result != ControlResult.OK) throw BandException("Band said: ${result.label}")
             // Up to 7 nights (about 14 KB): seconds at MTU 247, a minute or more at MTU 23. Wait as
             // long as packets keep coming; give up after 15 s with none.

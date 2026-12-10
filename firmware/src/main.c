@@ -27,6 +27,7 @@
 #include "pmic.h"
 #include "sleeplog_store.h"
 #include "smartwake.h"
+#include "tunelog.h"
 
 LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
 
@@ -61,6 +62,7 @@ static struct activity_acc acc;
 /* Motor self-check: verdict of the last buzz (enum motor_check_result), shown in Status. */
 static struct motor_check mcheck;
 static uint8_t motor_result = MOTOR_CHECK_UNKNOWN;
+static struct tunelog tune; /* tuning detail of the latest night (RAM only), under lock */
 
 static void repeat_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(repeat_work, repeat_fn);
@@ -83,11 +85,40 @@ static uint32_t window_s_locked(void)
 	return (alarm_cfg.flags & NB_ALARM_FLAG_SMARTWAKE) ? alarm_cfg.window_min * 60u : 0;
 }
 
+/*
+ * "New night to sync" (advertising flag bit 1, settings key "nb/logrdy"): set when a night is
+ * saved, cleared when the phone has read the log. Kept in flash so a reset doesn't lose it. Saved
+ * from the system workqueue, not from the log or main thread holding the lock.
+ */
+static atomic_t log_unread;
+
+static void log_unread_save_fn(struct k_work *w)
+{
+	uint8_t v = (uint8_t)atomic_get(&log_unread);
+	int err;
+
+	ARG_UNUSED(w);
+	err = settings_save_one("nb/logrdy", &v, sizeof(v));
+	if (err) {
+		LOG_WRN("night sync flag not saved (%d)", err);
+	}
+}
+static K_WORK_DEFINE(log_unread_save, log_unread_save_fn);
+
+static void set_log_unread(bool unread)
+{
+	if (atomic_set(&log_unread, unread) != (atomic_val_t)unread) {
+		k_work_submit(&log_unread_save);
+	}
+	ble_set_log_ready(unread);
+}
+
 static void close_night_locked(void)
 {
 	if (night_open) {
 		night_open = false;
 		sleeplog_store_end();
+		set_log_unread(true); /* ask the phone to come and get it */
 	}
 }
 
@@ -130,6 +161,7 @@ static void open_night_locked(uint32_t now, enum night_reason why)
 	night_open = true;
 	state = NB_STATE_TRACKING;
 	sleeplog_store_begin(now - EPOCH_S); /* the epoch that just ended is the first one */
+	tunelog_begin(&tune, now - EPOCH_S);
 	sleeplog_store_event(now, NB_EV_NIGHT_STARTED, (uint8_t)why);
 	LOG_INF("night started (reason %d)", why);
 }
@@ -204,6 +236,14 @@ static int alarm_settings_set(const char *name, size_t len, settings_read_cb rea
 	if (strcmp(name, "night") == 0) {
 		return night_settings_set(len, read_cb, cb_arg);
 	}
+	if (strcmp(name, "logrdy") == 0) {
+		uint8_t v = 0;
+
+		if (len == sizeof(v) && read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
+			atomic_set(&log_unread, v != 0);
+		}
+		return 0;
+	}
 	if (strcmp(name, "alarm") != 0) {
 		return -ENOENT;
 	}
@@ -270,8 +310,24 @@ void band_set_night(const struct nb_night_cfg *cfg)
 	ble_status_changed();
 }
 
+size_t band_tune_next_packet(uint16_t mtu, uint32_t *cursor, uint16_t seq, uint8_t *out)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	/* 12.5 Hz, +/-2 g, low-power mode 1: see accel.c */
+	size_t len = tunelog_next_packet(&tune, mtu, cursor, seq, 125, 2, 1, ACTIVITY_DEADBAND_MG, out);
+
+	k_mutex_unlock(&lock);
+	return len;
+}
+
+void band_log_read_done(void)
+{
+	set_log_unread(false);
+}
+
 void band_log_clear(void)
 {
+	set_log_unread(false);
 	sleeplog_store_clear(band_now_utc());
 	ble_status_changed();
 }
@@ -569,7 +625,9 @@ void band_identify(void)
 }
 
 /* Called once per epoch with that epoch's activity. */
-static void end_of_epoch(uint16_t activity)
+/* activity: the epoch's sum (ACTIVITY_NONE if the motor ran); active, max_step: tuning detail;
+ * temp: tunelog temperature byte (NB_TUNE_TEMP_NONE if it couldn't be read). */
+static void end_of_epoch(uint16_t activity, uint32_t active, uint32_t max_step, uint8_t temp)
 {
 	enum smartwake_result r;
 	uint32_t now;
@@ -597,6 +655,7 @@ static void end_of_epoch(uint16_t activity)
 	}
 	if (night_open) {
 		sleeplog_store_epoch(activity);
+		tunelog_add(&tune, active, max_step, tunelog_temp_due(&tune) ? temp : NB_TUNE_TEMP_NONE);
 	}
 	r = (now && night_open) ? smartwake_feed(&sw, now, activity) : SMARTWAKE_NONE;
 	if (state == NB_STATE_TRACKING && sw.armed && now + sw.cfg.window_s >= sw.alarm_s) {
@@ -716,6 +775,7 @@ int main(void)
 	(void)haptics_init();
 	err = accel_init();
 	(void)ble_init();
+	ble_set_log_ready(atomic_get(&log_unread) != 0); /* loaded from flash by ble_init() */
 	battery_refresh();
 
 	if (err == 0) {
@@ -731,6 +791,7 @@ int main(void)
 	uint32_t epochs = 0;
 	bool streaming = false;
 	bool buzz_prev = false;
+	bool motor_in_epoch = false;
 
 	for (;;) {
 		/* The FIFO interrupt normally wakes us every 2 s; the timeout covers a missed one. */
@@ -764,7 +825,8 @@ int main(void)
 			move_stop_batch(batch, n, busy);
 			motor_check_add(&mcheck, batch, (uint32_t)n, in_buzz);
 			if (in_buzz) {
-				acc.have_prev = false; /* don't count the jump across the buzz either */
+				activity_skip(&acc); /* don't count the jump across the buzz either */
+				motor_in_epoch = true;
 			} else {
 				activity_add(&acc, batch, (uint32_t)n);
 			}
@@ -782,7 +844,17 @@ int main(void)
 		buzz_prev = busy;
 		/* TODO(TODO.md 3.1): also mark epochs as "no data" while off the wrist (docked is done). */
 		while (k_uptime_get() >= epoch_end_ms) {
-			end_of_epoch(activity_end_epoch(&acc));
+			int32_t centi;
+			uint8_t temp = accel_read_temp(&centi) == 0 ? tunelog_temp_code(centi)
+								   : NB_TUNE_TEMP_NONE;
+			uint32_t active = acc.active;
+			uint32_t max_step = acc.max_step;
+			uint16_t a = activity_end_epoch(&acc);
+
+			/* A buzz shakes the sensor: log the epoch as "no data" (first real night: buzz
+			 * epochs showed as 0, which looks like deep stillness). */
+			end_of_epoch(motor_in_epoch ? ACTIVITY_NONE : a, active, max_step, temp);
+			motor_in_epoch = false;
 			epoch_end_ms += EPOCH_S * 1000;
 			ble_set_time_sync_wanted(time_sync_wanted());
 			/* Until there is a first reading, try again every epoch (30 s). */

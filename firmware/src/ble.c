@@ -290,6 +290,7 @@ static void respond(struct bt_conn *conn, uint8_t opcode, enum nb_cp_result resu
 static atomic_t log_busy;
 static struct bt_conn *log_conn;
 static uint32_t log_from;
+static bool log_tuning; /* LOG_READ flags bit 0: also send the latest night's tuning detail */
 static uint16_t log_seq;
 static bool log_failed;
 static K_SEM_DEFINE(log_go, 0, 1);
@@ -337,6 +338,22 @@ static void log_thread(void *a, void *b, void *c)
 		log_failed = false;
 		int nights = sleeplog_store_for_each(log_from, log_send_night, NULL);
 
+		if (log_tuning && !log_failed) {
+			uint8_t pkt[247];
+			uint16_t mtu = MIN(bt_gatt_get_mtu(log_conn), sizeof(pkt) + 3);
+			uint32_t cursor = 0;
+			size_t len;
+
+			while (!log_failed &&
+			       (len = band_tune_next_packet(mtu, &cursor, log_seq, pkt)) > 0) {
+				if (log_send(pkt, len)) {
+					log_failed = true;
+				} else {
+					log_seq++;
+				}
+			}
+		}
+
 		if (!log_failed) {
 			size_t len = sleeplog_end_packet(log_seq, log_seq, end);
 
@@ -344,6 +361,9 @@ static void log_thread(void *a, void *b, void *c)
 		}
 		LOG_INF("log read: %d nights, %u packets%s", nights, log_seq,
 			log_failed ? ", stopped (link lost?)" : "");
+		if (!log_failed) {
+			band_log_read_done();
+		}
 		bt_conn_unref(log_conn);
 		log_conn = NULL;
 		atomic_set(&log_busy, 0);
@@ -353,7 +373,7 @@ static void log_thread(void *a, void *b, void *c)
 /* 3 KB: settings/ZMS reads of a night (480-byte chunk buffers) run on this stack. */
 K_THREAD_DEFINE(log_tid, 3072, log_thread, NULL, NULL, NULL, 7, 0, 0);
 
-static enum nb_cp_result log_read_start(struct bt_conn *conn, uint32_t from_utc)
+static enum nb_cp_result log_read_start(struct bt_conn *conn, uint32_t from_utc, uint8_t flags)
 {
 	if (!log_notify) {
 		return NB_CP_NOT_READY; /* the app must turn on Sleep log notifications first */
@@ -363,6 +383,7 @@ static enum nb_cp_result log_read_start(struct bt_conn *conn, uint32_t from_utc)
 	}
 	log_conn = bt_conn_ref(conn);
 	log_from = from_utc;
+	log_tuning = (flags & NB_LOG_READ_FLAG_TUNING) != 0;
 	k_sem_give(&log_go);
 	return NB_CP_OK;
 }
@@ -405,7 +426,10 @@ static ssize_t write_control(struct bt_conn *conn, const struct bt_gatt_attr *at
 		r = (len == 2) ? band_test_alarm(p[1]) : NB_CP_INVALID;
 		break;
 	case NB_CP_LOG_READ:
-		r = (len == 5) ? log_read_start(conn, sys_get_le32(&p[1])) : NB_CP_INVALID;
+		/* 5 bytes, or 6 with flags (fw 0.10: bit 0 = tuning detail too) */
+		r = (len == 5 || len == 6)
+			    ? log_read_start(conn, sys_get_le32(&p[1]), len == 6 ? p[5] : 0)
+			    : NB_CP_INVALID;
 		break;
 	case NB_CP_LOG_CLEAR:
 		r = atomic_get(&log_busy) ? NB_CP_BUSY : NB_CP_OK;
@@ -478,18 +502,28 @@ static void adv_start(void)
 	}
 }
 
-void ble_set_time_sync_wanted(bool want)
+static void adv_set_flag(uint8_t flag, bool on, const char *what)
 {
-	uint8_t flags = want ? NB_ADV_FLAG_TIME_SYNC : 0;
-
 	k_mutex_lock(&adv_lock, K_FOREVER);
+	uint8_t flags = on ? (adv_mfg[3] | flag) : (adv_mfg[3] & ~flag);
+
 	if (adv_mfg[3] != flags) {
 		adv_mfg[3] = flags;
-		LOG_INF("advertising: time sync %s", want ? "wanted" : "not needed");
+		LOG_INF("advertising: %s %s", what, on ? "on" : "off");
 		/* -EAGAIN while connected (not advertising): adv_start() picks it up later. */
 		(void)bt_le_adv_update_data(ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
 	}
 	k_mutex_unlock(&adv_lock);
+}
+
+void ble_set_time_sync_wanted(bool want)
+{
+	adv_set_flag(NB_ADV_FLAG_TIME_SYNC, want, "time sync wanted");
+}
+
+void ble_set_log_ready(bool ready)
+{
+	adv_set_flag(NB_ADV_FLAG_LOG_READY, ready, "new night to sync");
 }
 
 static void connected(struct bt_conn *conn, uint8_t err)

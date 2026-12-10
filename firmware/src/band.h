@@ -3,6 +3,7 @@
 #define NUDGEBAND_BAND_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "protocol.h"
@@ -27,6 +28,12 @@ void band_set_night(const struct nb_night_cfg *cfg); /* already validated */
 
 /* LOG_CLEAR: forget every stored night. */
 void band_log_clear(void);
+
+/* A LOG_READ sent everything it was asked for (log thread): the phone has the saved nights. */
+void band_log_read_done(void);
+
+/* Tuning detail of the latest night, streamed like the log (see tunelog.h). */
+size_t band_tune_next_packet(uint16_t mtu, uint32_t *cursor, uint16_t seq, uint8_t *out);
 
 enum nb_cp_result band_test_buzz(uint8_t intensity, uint8_t seconds);
 void band_stop_buzz(void);
