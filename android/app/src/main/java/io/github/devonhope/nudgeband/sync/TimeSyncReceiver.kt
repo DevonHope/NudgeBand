@@ -27,7 +27,7 @@ class TimeSyncReceiver : BroadcastReceiver() {
         val nights = results.firstOrNull { Advertising.wantsLogSync(data(it)) }
         val result = nights ?: results.firstOrNull { Advertising.wantsTimeSync(data(it)) } ?: return
         // The open app sets the time and downloads nights itself while connected.
-        if (TimeSyncScan.appConnected) return
+        if (TimeSyncScan.appConnected || TimeSyncScan.appInForeground) return
         if (!TimeSyncScan.claimAttempt(context)) return
         Log.i("NudgeBand", if (nights != null) "band saved a night: downloading in the background" else "band asked for the time: syncing in the background")
         val pending = goAsync()

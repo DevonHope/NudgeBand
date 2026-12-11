@@ -175,6 +175,7 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     /** App opened or came back to the screen: reconnect to the saved band if we can. */
     fun onAppForeground(hasPermissions: Boolean) {
         foreground = true
+        TimeSyncScan.appInForeground = true
         if (!hasPermissions) return
         if (!_useSimulator.value) savedBandAddress?.let { TimeSyncScan.register(getApplication(), it) }
         if (bleLinkWatch == null) {
@@ -200,6 +201,7 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onAppBackground() {
         foreground = false
+        TimeSyncScan.appInForeground = false
         stopAutoReconnect()
     }
 

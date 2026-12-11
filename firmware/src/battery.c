@@ -62,5 +62,65 @@ enum battery_action battery_plan(bool docked, int stat, bool have_reading)
 	if (stat == 2) {
 		return BATTERY_FULL;
 	}
-	return have_reading ? BATTERY_KEEP : BATTERY_READ_VBMON;
+	/* Charging or ready: VIN powers the charger, so I2C works; read to track the charge.
+	 * Charger not answering: keep what we have. */
+	return (stat >= 0 || !have_reading) ? BATTERY_READ_VBMON : BATTERY_KEEP;
+}
+
+static int32_t clamp_pct(int32_t v)
+{
+	return v < 0 ? 0 : (v > 10000 ? 10000 : v);
+}
+
+uint8_t battery_est_update(struct battery_est *e, uint8_t lo_pct, uint8_t hi_pct, bool charging,
+			   uint32_t dt_s)
+{
+	int32_t lo = (int32_t)lo_pct * 100, hi = (int32_t)hi_pct * 100;
+	int32_t p;
+
+	if (lo > hi) {
+		int32_t t = lo;
+
+		lo = hi;
+		hi = t;
+	}
+	if (!e->valid) {
+		e->pct_x100 = (lo + hi) / 2;
+		e->valid = true;
+		return (uint8_t)((e->pct_x100 + 50) / 100);
+	}
+	if (dt_s > 3600) {
+		dt_s = 3600; /* a long gap: don't trust the time estimate further than an hour */
+	}
+	p = e->pct_x100;
+	if (charging) {
+		/* x100 %: mA * s * 100 % * 100 / (mAh * 3600 s/h) */
+		int32_t add = (int32_t)((uint64_t)BATTERY_CHARGE_MA * dt_s * 10000u /
+					((uint64_t)BATTERY_CAPACITY_MAH * 3600u));
+
+		if (p > 8000) {
+			add = add * (10000 - p) / 2000; /* constant-voltage taper over the last 20 % */
+		}
+		if (p + add > hi) {
+			add = hi > p ? hi - p : 0; /* the reading says it can't be that high yet */
+		}
+		p += add;
+		if (p < lo) {
+			p += (lo - p) < BATTERY_SLEW_X100 ? (lo - p) : BATTERY_SLEW_X100;
+		}
+		if (p > 9900) {
+			p = 9900; /* 100 % only when the charger says done */
+		}
+	} else if (p > hi) {
+		p -= (p - hi) < BATTERY_SLEW_X100 ? (p - hi) : BATTERY_SLEW_X100;
+	}
+	e->pct_x100 = clamp_pct(p < e->pct_x100 && charging ? e->pct_x100 : p);
+	return (uint8_t)((e->pct_x100 + 50) / 100);
+}
+
+uint8_t battery_est_full(struct battery_est *e)
+{
+	e->pct_x100 = 10000;
+	e->valid = true;
+	return 100;
 }

@@ -35,6 +35,7 @@ import io.github.devonhope.nudgeband.BandViewModel
 import io.github.devonhope.nudgeband.band.LinkState
 import io.github.devonhope.nudgeband.protocol.BandState
 import io.github.devonhope.nudgeband.protocol.MotionSample
+import io.github.devonhope.nudgeband.protocol.MotorCheck
 import io.github.devonhope.nudgeband.protocol.WakeReason
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -216,10 +217,21 @@ private fun AlarmTestCard(vm: BandViewModel) {
                 "Last test",
                 status?.takeIf { it.lastWakeReason == WakeReason.TEST_BUZZ }?.let { formatTime(it.lastWakeUtc) } ?: "None yet",
             )
+            MotorRow(status?.motorCheck ?: MotorCheck.UNKNOWN)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { vm.testBuzz(150) }, enabled = !busy) { Text("Quick buzz") }
                 OutlinedButton(onClick = vm::identify, enabled = !busy) { Text("Blink LED") }
             }
         }
     }
+}
+
+/** The band checks each buzz with its motion sensor; "not felt" points at the motor or its driver. */
+@Composable
+fun MotorRow(check: MotorCheck) {
+    Text(
+        "Motor: ${check.label}",
+        color = if (check == MotorCheck.NOT_FELT) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+        style = MaterialTheme.typography.bodyMedium,
+    )
 }

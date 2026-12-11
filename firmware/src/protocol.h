@@ -125,7 +125,7 @@ struct NB_PACKED nb_status {
 	uint8_t fw_major;
 	uint8_t fw_minor;
 	uint8_t last_wake_reason;
-	uint8_t reserved;
+	uint8_t motor_check; /* last buzz seen by the motion sensor: 0 unknown, 1 felt, 2 not felt */
 	uint32_t last_wake_utc;
 	uint16_t stored_epochs;
 };

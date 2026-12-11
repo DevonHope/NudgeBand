@@ -170,6 +170,7 @@ private fun ConnectedCard(name: String, canRename: Boolean, status: BandStatus?,
                 if (status.lastWakeReason != WakeReason.NONE) {
                     InfoRow("Last wake", "${formatTime(status.lastWakeUtc)}, ${status.lastWakeReason.label.lowercase()}")
                 }
+                if (status.motorCheck == io.github.devonhope.nudgeband.protocol.MotorCheck.NOT_FELT) MotorRow(status.motorCheck)
                 InfoRow("Firmware", status.firmwareVersion)
                 val bgSync = remember { vm.lastBackgroundTimeSync() }
                 if (bgSync > 0) InfoRow("Clock synced in background", "${formatDate(bgSync / 1000)}, ${formatTime(bgSync / 1000)}")

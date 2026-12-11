@@ -20,6 +20,7 @@
 #include "board_io.h"
 #include "charge_led.h"
 #include "haptics.h"
+#include "motor_check.h"
 #include "led.h"
 #include "movestop.h"
 #include "night.h"
@@ -58,6 +59,9 @@ static uint32_t done_alarm_utc;     /* last alarm used up (woke, or dismissed in
 
 static struct smartwake sw;
 static struct activity_acc acc;
+/* Motor self-check: verdict of the last buzz (enum motor_check_result), shown in Status. */
+static struct motor_check mcheck;
+static uint8_t motor_result = MOTOR_CHECK_UNKNOWN;
 static struct tunelog tune; /* tuning detail of the latest night (RAM only), under lock */
 
 static void repeat_fn(struct k_work *w);
@@ -356,7 +360,7 @@ void band_get_status(struct nb_status *st)
 	st->fw_major = FW_MAJOR;
 	st->fw_minor = FW_MINOR;
 	st->last_wake_reason = last_wake_reason;
-	st->reserved = 0;
+	st->motor_check = motor_result;
 	st->last_wake_utc = last_wake_utc;
 	st->stored_epochs = sleeplog_store_epochs();
 	k_mutex_unlock(&lock);
@@ -779,13 +783,14 @@ int main(void)
 		gpio_init_callback(&acc_cb, acc_int1_isr, BIT(io_acc_int1.pin));
 		gpio_add_callback_dt(&io_acc_int1, &acc_cb);
 		activity_reset(&acc);
+		motor_check_init(&mcheck);
 		(void)accel_start();
 	}
 
 	epoch_end_ms = k_uptime_get() + EPOCH_S * 1000;
 	uint32_t epochs = 0;
 	bool streaming = false;
-	bool motor_was_on = false;
+	bool buzz_prev = false;
 	bool motor_in_epoch = false;
 
 	for (;;) {
@@ -808,24 +813,35 @@ int main(void)
 
 		int n = accel_read_fifo(batch, ARRAY_SIZE(batch));
 
-		if (n > 0) {
-			bool motor_on = haptics_busy();
+		/*
+		 * A batch covers about 2 s: count it as buzz if the motor ran at its start or end.
+		 * Buzz samples go to the motor check and are left out of the movement measure, so
+		 * the alarm (or a test buzz in the night) doesn't count as the sleeper moving.
+		 */
+		bool busy = haptics_busy();
+		bool in_buzz = busy || buzz_prev;
 
-			move_stop_batch(batch, n, motor_on);
-			/* The motor shakes the sensor like a moving arm: a buzz (test or alarm) must not
-			 * count as movement in the sleep log or for smart wake. The batch after it still
-			 * holds some of the shaking, so it is skipped too. */
-			if (motor_on || motor_was_on) {
-				activity_skip(&acc);
+		if (n > 0) {
+			move_stop_batch(batch, n, busy);
+			motor_check_add(&mcheck, batch, (uint32_t)n, in_buzz);
+			if (in_buzz) {
+				activity_skip(&acc); /* don't count the jump across the buzz either */
 				motor_in_epoch = true;
 			} else {
 				activity_add(&acc, batch, (uint32_t)n);
 			}
-			motor_was_on = motor_on;
 			if (streaming) {
 				ble_motion_send(batch, n);
 			}
 		}
+		if (buzz_prev && !busy) {
+			static const char *const verdict[] = {"unknown", "felt", "NOT felt"};
+
+			motor_result = (uint8_t)motor_check_finish(&mcheck);
+			LOG_INF("motor check: %s", verdict[motor_result]);
+			ble_status_changed();
+		}
+		buzz_prev = busy;
 		/* TODO(TODO.md 3.1): also mark epochs as "no data" while off the wrist (docked is done). */
 		while (k_uptime_get() >= epoch_end_ms) {
 			int32_t centi;

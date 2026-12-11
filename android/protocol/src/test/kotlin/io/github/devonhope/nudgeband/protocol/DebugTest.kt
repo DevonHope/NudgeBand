@@ -32,4 +32,14 @@ class DebugTest {
         assertEquals(WakeReason.TEST_BUZZ, st.lastWakeReason)
         assertEquals(true, buzzed)
     }
+
+    @Test
+    fun motorCheckRoundTrip() {
+        for (m in MotorCheck.entries) {
+            assertEquals(m, BandStatus.decode(BandStatus(motorCheck = m).encode()).motorCheck)
+        }
+        val b = BandStatus().encode()
+        b[11] = 9
+        assertEquals(MotorCheck.UNKNOWN, BandStatus.decode(b).motorCheck)
+    }
 }

@@ -17,6 +17,7 @@ extern int checks;
 
 void test_protocol(void);
 void test_battery(void);
+void test_motor_check(void);
 void test_night(void);
 
 #endif

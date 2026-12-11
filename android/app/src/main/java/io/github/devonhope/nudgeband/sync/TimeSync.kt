@@ -44,6 +44,11 @@ object TimeSyncScan {
     @Volatile
     var appConnected = false
 
+    /** The app is on screen: it connects (and sets the time) itself, so the background sync
+     *  must not race it for the band's one connection. */
+    @Volatile
+    var appInForeground = false
+
     /** Downloads in the background: at most one at a time. */
     private val nightSyncBusy = java.util.concurrent.atomic.AtomicBoolean(false)
 

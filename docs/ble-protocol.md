@@ -171,13 +171,13 @@ sync or the band has only its default).
 | --- | --- | --- | --- |
 | 0 | u8 | version | 1 |
 | 1 | u8 | state | 0 idle, 1 tracking, 2 in wake window, 3 waking (buzzing), 4 waiting to repeat, 5 waiting for the night to start (fw 0.10+), 6 alarm done for today (fw 0.10+) |
-| 2 | u8 | battery percent | 0 to 100, estimated from the BQ25125 VBMON battery-voltage reading (no fuel gauge); 0xFF = not read yet (the app shows "not measured yet"). Read on battery every 2 min; a band that boots on the dock takes one rough reading there (a little high while charging); charge done = 100 |
+| 2 | u8 | battery percent | 0 to 100, estimated from the BQ25125 VBMON battery-voltage reading (no fuel gauge); 0xFF = not read yet (the app shows "not measured yet"). Measured every 30 s, on the dock too. One VBMON step is about 84 mV (10-18 % of charge), so the band shows a smoothed estimate: while charging it adds charge put in (30 mA into 60 mAh, tapering near full), and each reading nudges it at most 1 %; it never drops while charging or rises on battery. 100 only when the charger says done |
 | 3 | u8 | flags | bit 0 docked, bit 1 charging, bit 2 time set, bit 3 alarm armed, bit 4 log has data, bit 5 alarm saved (set by the app and kept in flash, not the default; fw 0.7+), bit 6 night settings saved (fw 0.10+), bit 7 tonight's tracking has started (fw 0.10+) |
 | 4 | u32 | next alarm UTC | 0 if none; the end of the next wake window |
 | 8 | u8 | firmware major | |
 | 9 | u8 | firmware minor | |
 | 10 | u8 | last wake reason | 0 none, 1 light sleep, 2 window ended (deadline), 3 test buzz, 4 exact alarm |
-| 11 | u8 | reserved | 0 |
+| 11 | u8 | motor check | did the motion sensor feel the last buzz: 0 unknown (no buzz yet, too short, or the wrist moved too much to tell), 1 felt, 2 not felt (motor or driver problem). Older firmware sends 0 |
 | 12 | u32 | last wake UTC | 0 if none |
 | 16 | u16 | stored log epochs | number of 30 s epochs in flash (all stored nights) |
 
@@ -293,6 +293,16 @@ Sent after the nights, before END.
 The app checks that sequence numbers have no gaps and that the END count matches; if not, it asks
 again. It keeps each night's tuning detail as a CSV in its files (`tuning/night-<utc>.csv`).
 
+### Motor check and buzz masking
+
+The motor (about 235 Hz) shows up at 12.5 Hz as extra jitter between motion samples. During every
+buzz (alarm, repeat, test) the band counts sample-to-sample changes of 200 mg or more (full
+drive measured 1180-2189 mg against 12-19 mg at rest; a ramp below ~70 % doesn't show): 3 or
+more = felt, unless the wrist was already moving a lot. As a fallback, a mean change of at least
+30 mg and 3x the quiet baseline also counts as felt. The result goes in Status
+byte 11 and the band log. Samples taken while the motor runs are left out of the movement
+measure, so a buzz never counts as the sleeper moving.
+
 ### Motion (`0x0008`, debug)
 
 Live accelerometer readings for the app's Test tab. Off unless the app turns on notifications;
@@ -338,6 +348,8 @@ All numbers are first guesses and will be tuned from real nights.
   `0x07` TEST_ALARM (full wake-up after a delay).
 - fw 0.9: advertising manufacturer data with a "time sync wanted" flag; the app syncs the clock in
   the background when it is set. Small Time corrections no longer re-arm the alarm.
+- Motor check (after fw 0.9): Status byte 11 (was reserved) reports whether the motion sensor
+  felt the last buzz; buzz samples are masked out of the activity measure.
 - fw 0.10 (2026-12-09): Night settings characteristic `0x0009` (night start at a set time and/or
   after undocking). Status state 5 "waiting for night", flag bits 6 and 7. `LOG_READ` and
   `LOG_CLEAR` implemented (7 nights in flash), event 8 "night started". Docked epochs are 0xFFFF
