@@ -20,12 +20,16 @@ import io.github.devonhope.nudgeband.protocol.ControlResult
 import io.github.devonhope.nudgeband.protocol.MotionSample
 import io.github.devonhope.nudgeband.protocol.NightConfig
 import io.github.devonhope.nudgeband.protocol.NightSyncAction
+import io.github.devonhope.nudgeband.protocol.OneOffAlarm
+import io.github.devonhope.nudgeband.protocol.OneOffSyncAction
+import io.github.devonhope.nudgeband.protocol.decideOneOffSync
 import io.github.devonhope.nudgeband.protocol.decideNightSync
 import io.github.devonhope.nudgeband.protocol.BandState
 import io.github.devonhope.nudgeband.protocol.SleepLog
 import io.github.devonhope.nudgeband.protocol.SleepProfile
 import io.github.devonhope.nudgeband.sync.TimeSyncScan
 import io.github.devonhope.nudgeband.ui.formatMinutes
+import io.github.devonhope.nudgeband.ui.formatTime
 import io.github.devonhope.nudgeband.update.AppUpdater
 import io.github.devonhope.nudgeband.update.ReleaseInfo
 import android.util.Log
@@ -42,6 +46,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.TimeZone
 
 class BandViewModel(app: Application) : AndroidViewModel(app) {
@@ -137,7 +143,7 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
             prefs.edit().putString(KEY_NAME, band.name).putString(KEY_ADDRESS, band.address).apply()
             TimeSyncScan.register(getApplication(), band.address)
         }
-        _message.value = "Connected to ${band.name}" + syncAlarm() + syncNight()
+        _message.value = "Connected to ${band.name}" + syncAlarm() + syncNight() + syncOneOff()
         autoSyncLog()
     }
 
@@ -278,8 +284,102 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 ". Couldn't send your alarm: ${e.message ?: e.javaClass.simpleName}"
             }
+            is AlarmSyncAction.Ask -> {
+                // Leave the band as it is until the user picks (the dialog in MainActivity).
+                _alarmConflict.value = AlarmConflict(app = action.app, band = action.band)
+                ""
+            }
             AlarmSyncAction.None -> ""
         }
+    }
+
+    /** The app's unsent alarm and the band's differ; the user picks one (null = no question). */
+    data class AlarmConflict(val app: AlarmConfig, val band: AlarmConfig)
+    private val _alarmConflict = MutableStateFlow<AlarmConflict?>(null)
+    val alarmConflict: StateFlow<AlarmConflict?> = _alarmConflict
+
+    /** Answer to [alarmConflict]: send the app's alarm to the band, or keep the band's. */
+    fun resolveAlarmConflict(useApp: Boolean) = run(null) {
+        val conflict = _alarmConflict.value ?: return@run
+        _alarmConflict.value = null
+        val c = _connection.value
+        if (!useApp) {
+            storeAlarm(conflict.band, changedInApp = false)
+            _message.value = "Keeping the alarm set on the band"
+            return@run
+        }
+        if (c.link.value !is LinkState.Connected) {
+            _message.value = "Not connected: your alarm goes to the band next time it connects"
+            _alarmConflict.value = conflict
+            return@run
+        }
+        c.writeAlarm(conflict.app)
+        storeAlarm(conflict.app, changedInApp = false)
+        _message.value = "Sent your alarm to the band"
+    }
+
+    // ---- One-off alarm (firmware 0.11+) ----
+
+    /** The app's copy of the one-off alarm; null until one was set or synced. */
+    private val _savedOneOff = MutableStateFlow(loadSavedOneOff())
+    val savedOneOff: StateFlow<OneOffAlarm?> = _savedOneOff
+
+    private fun loadSavedOneOff(): OneOffAlarm? = prefs.getString(KEY_ONEOFF, null)?.let { hex ->
+        runCatching { OneOffAlarm.decode(hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()) }.getOrNull()
+    }
+
+    private fun storeOneOff(alarm: OneOffAlarm, changedInApp: Boolean) {
+        val bytes = alarm.encode()
+        if (alarm.done) bytes[1] = (bytes[1].toInt() or OneOffAlarm.FLAG_DONE).toByte()
+        val hex = bytes.joinToString("") { "%02x".format(it) }
+        prefs.edit().putString(KEY_ONEOFF, hex).putBoolean(KEY_ONEOFF_PENDING, changedInApp).apply()
+        _savedOneOff.value = alarm
+    }
+
+    private fun offsetMinutesNow(): Int = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+
+    /** On connect: the band's one-off wins unless one was set or cancelled in the app since (decideOneOffSync). */
+    private suspend fun syncOneOff(): String {
+        val c = _connection.value
+        val action = decideOneOffSync(
+            app = _savedOneOff.value,
+            appChangedSinceSync = prefs.getBoolean(KEY_ONEOFF_PENDING, false),
+            band = c.oneOff.value,
+            nowUtc = System.currentTimeMillis() / 1000,
+            offsetMinutes = offsetMinutesNow(),
+        )
+        return when (action) {
+            is OneOffSyncAction.UseBand -> {
+                storeOneOff(action.oneOff, changedInApp = false)
+                ""
+            }
+            is OneOffSyncAction.SendToBand -> try {
+                c.writeOneOff(action.oneOff)
+                storeOneOff(c.oneOff.value ?: action.oneOff, changedInApp = false)
+                if (action.oneOff.set) ". Sent your one-off alarm to the band." else ". Cancelled the one-off alarm on the band."
+            } catch (e: Exception) {
+                ". Couldn't send your one-off alarm: ${e.message ?: e.javaClass.simpleName}"
+            }
+            OneOffSyncAction.None -> ""
+        }
+    }
+
+    /** Sets (or with [OneOffAlarm.NONE], cancels) the one-off alarm: in the app, and on the band if connected. */
+    fun saveOneOff(alarm: OneOffAlarm) = run(null) {
+        storeOneOff(alarm, changedInApp = true)
+        val c = _connection.value
+        if (c.link.value !is LinkState.Connected) {
+            _message.value = if (alarm.set) "One-off alarm saved. It goes to the band next time it connects."
+            else "One-off alarm cancelled. The band hears about it next time it connects."
+            return@run
+        }
+        if (c.oneOff.value == null) {
+            _message.value = "One-off alarms need band firmware 0.11 or newer"
+            return@run
+        }
+        c.writeOneOff(alarm)
+        storeOneOff(c.oneOff.value ?: alarm, changedInApp = false)
+        _message.value = if (alarm.set) "One-off alarm set on the band" else "One-off alarm cancelled"
     }
 
     /** The app's copy of the night settings; null until saved or synced. */
@@ -354,9 +454,10 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
             _message.value = "Alarm saved. It goes to the band next time it connects."
             return@run
         }
+        val before = c.alarm.value
         c.writeAlarm(config)
         storeAlarm(config, changedInApp = false)
-        var note = ""
+        var note = oneOffForLaterToday(c, before, config)
         if (night != null) {
             if (c.night.value == null) {
                 note = ". Night settings need band firmware 0.10 or newer."
@@ -366,6 +467,31 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         _message.value = "Saved on the band$note"
+    }
+
+    /**
+     * After a wake (band DONE) the band won't ring the regular alarm again that day, so a stale
+     * copy can't re-ring. When the user really moves the time to later today, the app sets a
+     * one-off for it, which the band does ring. Only when the time changed, and only if no other
+     * one-off is waiting.
+     */
+    private suspend fun oneOffForLaterToday(c: BandConnection, before: AlarmConfig?, config: AlarmConfig): String {
+        val bandOneOff = c.oneOff.value ?: return ""
+        if (c.status.value?.state != BandState.DONE || !config.enabled) return ""
+        if (before != null && before.hour == config.hour && before.minute == config.minute) return ""
+        val now = System.currentTimeMillis() / 1000
+        val offset = offsetMinutesNow()
+        if (bandOneOff.pending(now, offset)) return ". It rings from the next day on (a one-off alarm is already set)."
+        val today = LocalDate.now(ZoneId.systemDefault())
+        val one = OneOffAlarm(set = true, date = today, hour = config.hour, minute = config.minute, smartWake = config.smartWake)
+        if (!config.isOnDay(today.dayOfWeek.value) || !one.pending(now, offset)) return ""
+        return try {
+            c.writeOneOff(one)
+            storeOneOff(c.oneOff.value ?: one, changedInApp = false)
+            ". You were already woken today, so it rings at ${formatTime(config.hour, config.minute)} today as a one-off."
+        } catch (e: Exception) {
+            ". It rings from tomorrow (couldn't set today's one-off: ${e.message ?: e.javaClass.simpleName})."
+        }
     }
 
     fun testBuzz(intensity: Int) = command(ControlCommand.TestBuzz(intensity, 2), "Buzzing for 2 seconds")
@@ -545,6 +671,8 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_ALARM_PENDING = "alarm_changed_in_app"
         private const val KEY_NIGHT = "night"
         private const val KEY_NIGHT_PENDING = "night_changed_in_app"
+        private const val KEY_ONEOFF = "one_off"
+        private const val KEY_ONEOFF_PENDING = "one_off_changed_in_app"
         private const val KEY_STOPPED_ALARM = "stopped_alarm_utc"
         private const val STOP_TRY_MS = 3 * 60_000L
     }

@@ -1,5 +1,8 @@
 package io.github.devonhope.nudgeband.protocol
 
+import java.time.LocalDate
+import java.time.ZoneOffset
+
 /** Time characteristic (0x0002): UTC seconds plus the phone's UTC offset. */
 data class TimeSync(val utcSeconds: Long, val utcOffsetMinutes: Int) {
     fun encode(): ByteArray = ByteWriter(SIZE).u32(utcSeconds).i16(utcOffsetMinutes).u16(0).bytes
@@ -144,6 +147,81 @@ data class NightConfig(
                 atTime = flags and 1 != 0, hour = r.u8(), minute = r.u8(),
                 whenUndocked = flags and 2 != 0, undockDelayMinutes = r.u8(),
                 moveStopSeconds = r.u8(),
+            )
+        }
+    }
+}
+
+/**
+ * One-off alarm characteristic (0x000A, fw 0.11+): one alarm on a set local date. It replaces the
+ * regular alarm on that date (the regular one doesn't ring that day); the regular schedule resumes
+ * the day after. Ramp, buzz, repeats and window come from the regular [AlarmConfig].
+ */
+data class OneOffAlarm(
+    val set: Boolean = false,
+    val date: LocalDate = LocalDate.of(MIN_YEAR, 1, 1),
+    val hour: Int = 0,
+    val minute: Int = 0,
+    val smartWake: Boolean = true,
+    /** Set by the band once it has rung (or was dismissed in its window). The app never writes it. */
+    val done: Boolean = false,
+) {
+    fun validate(): List<String> = buildList {
+        if (!set) return@buildList
+        if (date.year !in MIN_YEAR..MAX_YEAR) add("year must be $MIN_YEAR-$MAX_YEAR")
+        if (hour !in 0..23) add("hour must be 0-23")
+        if (minute !in 0..59) add("minute must be 0-59")
+    }
+
+    /** What the app writes: DONE is cleared (a new write is a new alarm). Not set = cancel. */
+    fun encode(): ByteArray {
+        val problems = validate()
+        require(problems.isEmpty()) { problems.joinToString() }
+        if (!set) return ByteWriter(SIZE).u8(VERSION).u8(0).u16(MIN_YEAR).u8(1).u8(1).u8(0).u8(0).bytes
+        val flags = FLAG_SET or (if (smartWake) FLAG_SMART else 0)
+        return ByteWriter(SIZE).u8(VERSION).u8(flags).u16(date.year).u8(date.monthValue)
+            .u8(date.dayOfMonth).u8(hour).u8(minute).bytes
+    }
+
+    /** UTC seconds of the alarm at this UTC offset, or null if none is set. */
+    fun utc(offsetMinutes: Int): Long? =
+        if (!set) null else date.atTime(hour, minute).toEpochSecond(ZoneOffset.ofTotalSeconds(offsetMinutes * 60))
+
+    /** Still to ring: set, not done, and in the future. */
+    fun pending(nowUtc: Long, offsetMinutes: Int): Boolean =
+        set && !done && (utc(offsetMinutes) ?: 0) > nowUtc
+
+    /** The two are the same alarm the user asked for (ignores the band's DONE flag). */
+    fun sameAs(other: OneOffAlarm?): Boolean =
+        other != null && copy(done = false) == other.copy(done = false)
+
+    companion object {
+        const val SIZE = 8
+        const val VERSION = 1
+        const val FLAG_SET = 0x01
+        const val FLAG_SMART = 0x02
+        const val FLAG_DONE = 0x04
+        const val MIN_YEAR = 2024
+        const val MAX_YEAR = 2099
+        val NONE = OneOffAlarm()
+
+        fun decode(b: ByteArray): OneOffAlarm {
+            requireSize(b, SIZE, "One-off alarm")
+            val r = ByteReader(b)
+            val version = r.u8()
+            if (version != VERSION) throw ProtocolException("unknown one-off alarm version $version")
+            val flags = r.u8()
+            val year = r.u16()
+            val month = r.u8()
+            val day = r.u8()
+            val hour = r.u8()
+            val minute = r.u8()
+            if (flags and FLAG_SET == 0) return NONE
+            val date = runCatching { LocalDate.of(year, month, day) }.getOrNull()
+                ?: throw ProtocolException("bad one-off date $year-$month-$day")
+            return OneOffAlarm(
+                set = true, date = date, hour = hour, minute = minute,
+                smartWake = flags and FLAG_SMART != 0, done = flags and FLAG_DONE != 0,
             )
         }
     }

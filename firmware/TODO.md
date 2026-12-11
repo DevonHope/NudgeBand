@@ -118,7 +118,10 @@ Do these on one board at a time, in order, powered from the dock.
     only in the pauses between buzzes (sensor switched to a fast rate then), or treat sustained
     movement after the buzz as "awake". Decide on real hardware.
   - [x] Dismissing during the window skips only today's alarm (fw 0.10).
-  - [ ] A one-off alarm (no repeat days) switches itself off after it fires.
+  - [x] Dated one-off alarm (fw 0.11, characteristic 0x000A): replaces that day's regular alarm,
+    marked done after it rings, forgotten after its date. No second regular alarm the same day.
+  - [ ] The old "no days picked" regular alarm (days 0) still repeats daily; the app now offers the
+    dated one-off instead.
 - [x] **3.4a** Smart-wake decision (`smartwake.c`, host-tested). See "Smart-wake algorithm" below.
 - [x] **3.4** Sleep log storage (fw 0.10, `sleeplog.c` + `sleeplog_store.c`): last 7 nights in
   settings/ZMS, chunks of 2 h, with night-start, window, wake, dismiss and dock events.

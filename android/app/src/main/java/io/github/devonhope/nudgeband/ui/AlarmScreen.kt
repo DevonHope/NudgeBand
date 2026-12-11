@@ -13,6 +13,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +47,12 @@ import io.github.devonhope.nudgeband.BandViewModel
 import io.github.devonhope.nudgeband.band.LinkState
 import io.github.devonhope.nudgeband.protocol.AlarmConfig
 import io.github.devonhope.nudgeband.protocol.NightConfig
+import io.github.devonhope.nudgeband.protocol.OneOffAlarm
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import io.github.devonhope.nudgeband.protocol.VibrationPattern
 import kotlin.math.roundToInt
 
@@ -124,12 +134,14 @@ fun AlarmScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
                         }
                     }
                     Text(
-                        if (draft.days == 0) "No days picked: rings once, at the next ${formatTime(draft.hour, draft.minute)}."
+                        if (draft.days == 0) "No days picked: rings every day. For a single date, use a one-off alarm."
                         else "Repeats on the picked days.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
             }
+
+            OneOffCard(vm, regular = reference ?: draft)
 
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -260,6 +272,121 @@ fun AlarmScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
     if (pickNightTime) TimeDialog(nightDraft.hour, nightDraft.minute, onDismiss = { pickNightTime = false }) { h, m ->
         nightDraft = nightDraft.copy(hour = h, minute = m)
         pickNightTime = false
+    }
+}
+
+private val oneOffDateFormat = DateTimeFormatter.ofPattern("EEE d MMM")
+
+/**
+ * One-off alarm (fw 0.11+): one alarm on a picked date. It replaces that day's regular alarm, and
+ * the regular schedule carries on the day after. Saved straight away (not with the Save bar).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OneOffCard(vm: BandViewModel, regular: AlarmConfig) {
+    val connection by vm.connection.collectAsStateWithLifecycle()
+    val link by connection.link.collectAsStateWithLifecycle()
+    val bandOneOff by connection.oneOff.collectAsStateWithLifecycle()
+    val saved by vm.savedOneOff.collectAsStateWithLifecycle()
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    val connected = link is LinkState.Connected
+    val current = (if (connected) bandOneOff else saved) ?: OneOffAlarm.NONE
+    val supported = !connected || bandOneOff != null
+    val today = LocalDate.now(ZoneId.systemDefault())
+    // Picking: first the date, then the time.
+    var pickDate by remember { mutableStateOf(false) }
+    var pickedDate by remember { mutableStateOf<LocalDate?>(null) }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("One-off alarm", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "An alarm for one date only. It replaces that day's regular alarm; the regular one carries on the next day.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (!supported) {
+                Text(
+                    "This band's firmware is too old for one-off alarms (needs 0.11 or newer).",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                return@Column
+            }
+            val passed = current.set && current.date.isBefore(today)
+            if (current.set && !passed) {
+                Text(
+                    "${oneOffDateFormat.format(current.date)} at ${formatTime(current.hour, current.minute)}",
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Text(
+                    when {
+                        current.done -> "Done: it already rang. No other alarm that day."
+                        current.smartWake && regular.windowMinutes > 0 -> "Smart wake in the ${regular.windowMinutes} min before. Buzz settings from your regular alarm."
+                        else -> "Exact time. Buzz settings from your regular alarm."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (!current.done) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Smart wake", Modifier.weight(1f))
+                        Switch(
+                            checked = current.smartWake,
+                            enabled = !busy,
+                            onCheckedChange = { vm.saveOneOff(current.copy(smartWake = it, done = false)) },
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { pickDate = true }, enabled = !busy) { Text("Change") }
+                    OutlinedButton(onClick = { vm.saveOneOff(OneOffAlarm.NONE) }, enabled = !busy) {
+                        Text(if (current.done) "Clear" else "Cancel it")
+                    }
+                }
+            } else {
+                OutlinedButton(onClick = { pickDate = true }, enabled = !busy) { Text("Set a one-off alarm") }
+            }
+        }
+    }
+
+    if (pickDate) {
+        val startDate = if (current.set && !current.date.isBefore(today)) current.date else today
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = startDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            selectableDates = object : SelectableDates {
+                // The picker's dates are UTC midnights.
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                    val d = Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate()
+                    return !d.isBefore(today) && d.year <= OneOffAlarm.MAX_YEAR
+                }
+                override fun isSelectableYear(year: Int): Boolean = year in today.year..OneOffAlarm.MAX_YEAR
+            },
+        )
+        DatePickerDialog(
+            onDismissRequest = { pickDate = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pickedDate = state.selectedDateMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }
+                        pickDate = false
+                    },
+                    enabled = state.selectedDateMillis != null,
+                ) { Text("Next") }
+            },
+            dismissButton = { TextButton(onClick = { pickDate = false }) { Text("Cancel") } },
+        ) { DatePicker(state) }
+    }
+    pickedDate?.let { date ->
+        val h = if (current.set) current.hour else regular.hour
+        val m = if (current.set) current.minute else regular.minute
+        TimeDialog(h, m, onDismiss = { pickedDate = null }) { hour, minute ->
+            pickedDate = null
+            vm.saveOneOff(
+                OneOffAlarm(
+                    set = true, date = date, hour = hour, minute = minute,
+                    smartWake = if (current.set) current.smartWake else regular.smartWake,
+                ),
+            )
+        }
     }
 }
 

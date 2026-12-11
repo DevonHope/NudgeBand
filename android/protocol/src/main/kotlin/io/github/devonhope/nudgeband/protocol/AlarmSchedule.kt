@@ -21,6 +21,37 @@ object AlarmSchedule {
         return null
     }
 
+    data class Plan(val utc: Long, val oneOff: Boolean)
+
+    /**
+     * The firmware's choice of the next alarm (fw 0.11, alarm_plan_next): the regular alarm skips
+     * the one-off's date and the rest of the day of [doneUtc] (the last alarm that woke you); the
+     * one-off rings if set, not done, and after now and [doneUtc]. Earliest wins; null = none.
+     */
+    fun planNext(config: AlarmConfig, oneOff: OneOffAlarm?, nowUtc: Long, offsetMinutes: Int, doneUtc: Long = 0): Plan? {
+        val offset = ZoneOffset.ofTotalSeconds(offsetMinutes * 60)
+        val from = LocalDateTime.ofInstant(Instant.ofEpochSecond(maxOf(nowUtc, doneUtc)), offset)
+        val skipOneOff = oneOff?.takeIf { it.set }?.date
+        val skipDone = if (doneUtc > 0) LocalDateTime.ofInstant(Instant.ofEpochSecond(doneUtc), offset).toLocalDate() else null
+        var regular: Long? = null
+        if (config.enabled) {
+            for (dayAhead in 0..9) {
+                val day = from.toLocalDate().plusDays(dayAhead.toLong())
+                val candidate = day.atTime(config.hour, config.minute)
+                if (!candidate.isAfter(from) || day == skipOneOff || day == skipDone) continue
+                if (!config.isOnDay(day.dayOfWeek.value)) continue
+                regular = candidate.toEpochSecond(offset)
+                break
+            }
+        }
+        val one = oneOff?.takeIf { it.set && !it.done }?.utc(offsetMinutes)?.takeIf { it > nowUtc && it > doneUtc }
+        return when {
+            one != null && (regular == null || one <= regular) -> Plan(one, true)
+            regular != null -> Plan(regular, false)
+            else -> null
+        }
+    }
+
     /** UTC seconds of the most recent alarm time at or before [nowUtc] (ignores the days mask). */
     fun previousAlarmUtc(config: AlarmConfig, nowUtc: Long, offsetMinutes: Int): Long {
         val offset = ZoneOffset.ofTotalSeconds(offsetMinutes * 60)

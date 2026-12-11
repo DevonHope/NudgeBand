@@ -56,6 +56,11 @@ static bool night_saved;  /* night_cfg came from the app, not the defaults */
 static bool night_open;   /* tonight's tracking has started */
 static uint32_t undocked_since_utc; /* when the band left the dock; 0 on the dock or unknown */
 static uint32_t done_alarm_utc;     /* last alarm used up (woke, or dismissed in its window) */
+static uint32_t last_night_end_utc; /* when the last night was saved (RAM only), 0 = unknown */
+
+/* One-off alarm (fw 0.11): replaces the regular alarm on its date. */
+static struct nb_oneoff_cfg oneoff_cfg;
+static bool next_is_oneoff; /* next_alarm_utc is the one-off alarm */
 
 static struct smartwake sw;
 static struct activity_acc acc;
@@ -80,9 +85,52 @@ uint32_t band_now_utc(void)
 	return utc_at_set + (uint32_t)((k_uptime_get() - uptime_at_set_ms) / 1000);
 }
 
+/* Smart wake for the armed alarm: the one-off has its own switch, the rest comes from alarm_cfg. */
+static bool smart_locked(void)
+{
+	return next_is_oneoff ? (oneoff_cfg.flags & NB_ONEOFF_FLAG_SMART) != 0
+			      : (alarm_cfg.flags & NB_ALARM_FLAG_SMARTWAKE) != 0;
+}
+
 static uint32_t window_s_locked(void)
 {
-	return (alarm_cfg.flags & NB_ALARM_FLAG_SMARTWAKE) ? alarm_cfg.window_min * 60u : 0;
+	return smart_locked() ? alarm_cfg.window_min * 60u : 0;
+}
+
+/*
+ * done_alarm_utc and the one-off alarm (with its DONE flag) are kept in flash (settings keys
+ * "nb/done", "nb/oneoff"), so a reset after a wake can't ring the same day again. Saved from the
+ * system workqueue: they change in the main thread and in Bluetooth callbacks.
+ */
+static void persist_fn(struct k_work *w)
+{
+	struct nb_oneoff_cfg o;
+	uint32_t done;
+	int err;
+
+	ARG_UNUSED(w);
+	k_mutex_lock(&lock, K_FOREVER);
+	o = oneoff_cfg;
+	done = done_alarm_utc;
+	k_mutex_unlock(&lock);
+	err = settings_save_one("nb/done", &done, sizeof(done));
+	if (!err) {
+		err = settings_save_one("nb/oneoff", &o, sizeof(o));
+	}
+	if (err) {
+		LOG_WRN("alarm state not saved (%d)", err);
+	}
+}
+static K_WORK_DEFINE(persist_work, persist_fn);
+
+/* This alarm is used up (it woke the wearer, or was dismissed in its window). */
+static void mark_done_locked(void)
+{
+	done_alarm_utc = next_alarm_utc;
+	if (next_is_oneoff) {
+		oneoff_cfg.flags |= NB_ONEOFF_FLAG_DONE;
+	}
+	k_work_submit(&persist_work);
 }
 
 /*
@@ -118,6 +166,7 @@ static void close_night_locked(void)
 	if (night_open) {
 		night_open = false;
 		sleeplog_store_end();
+		last_night_end_utc = band_now_utc();
 		set_log_unread(true); /* ask the phone to come and get it */
 	}
 }
@@ -130,7 +179,13 @@ static void close_night_locked(void)
 static void rearm_locked(void)
 {
 	uint32_t now = band_now_utc();
-	next_alarm_utc = now ? alarm_next_pending_utc(&alarm_cfg, now, tz_offset_min, done_alarm_utc) : 0;
+	struct alarm_plan plan = {0, false};
+
+	if (now) {
+		plan = alarm_plan_next(&alarm_cfg, &oneoff_cfg, now, tz_offset_min, done_alarm_utc);
+	}
+	next_alarm_utc = plan.utc;
+	next_is_oneoff = plan.oneoff;
 	if (night_open && (!next_alarm_utc || next_alarm_utc > now + NIGHT_MAX_S)) {
 		close_night_locked(); /* alarm off, or no alarm tonight any more */
 	}
@@ -146,7 +201,8 @@ static void rearm_locked(void)
 		smartwake_disarm(&sw);
 		state = NB_STATE_WAIT_NIGHT;
 	}
-	LOG_INF("next alarm at %u (UTC), window %u min", next_alarm_utc, window_s_locked() / 60);
+	LOG_INF("next alarm at %u (UTC)%s, window %u min", next_alarm_utc,
+		next_is_oneoff ? " (one-off)" : "", window_s_locked() / 60);
 }
 
 /* Tonight's tracking starts: fresh smart-wake history and a new night in the sleep log. */
@@ -244,6 +300,34 @@ static int alarm_settings_set(const char *name, size_t len, settings_read_cb rea
 		}
 		return 0;
 	}
+	if (strcmp(name, "done") == 0) {
+		uint32_t v = 0;
+
+		if (len == sizeof(v) && read_cb(cb_arg, &v, sizeof(v)) == sizeof(v)) {
+			k_mutex_lock(&lock, K_FOREVER);
+			done_alarm_utc = v;
+			k_mutex_unlock(&lock);
+		}
+		return 0;
+	}
+	if (strcmp(name, "oneoff") == 0) {
+		struct nb_oneoff_cfg o;
+
+		if (len == sizeof(o) && read_cb(cb_arg, &o, sizeof(o)) == sizeof(o)) {
+			uint8_t done = o.flags & NB_ONEOFF_FLAG_DONE;
+
+			o.flags &= (uint8_t)~NB_ONEOFF_FLAG_DONE; /* the app can't write it; we can */
+			if (nb_oneoff_cfg_valid(&o)) {
+				o.flags |= o.flags ? done : 0;
+				k_mutex_lock(&lock, K_FOREVER);
+				oneoff_cfg = o;
+				k_mutex_unlock(&lock);
+				LOG_INF("one-off alarm loaded: %04u-%02u-%02u %02u:%02u flags %u", o.year,
+					o.month, o.day, o.hour, o.minute, o.flags);
+			}
+		}
+		return 0;
+	}
 	if (strcmp(name, "alarm") != 0) {
 		return -ENOENT;
 	}
@@ -272,6 +356,11 @@ void band_get_alarm(struct nb_alarm_cfg *cfg)
 void band_set_alarm(const struct nb_alarm_cfg *cfg)
 {
 	k_mutex_lock(&lock, K_FOREVER);
+	uint32_t now = band_now_utc();
+
+	if (now && memcmp(&alarm_cfg, cfg, sizeof(*cfg)) != 0) {
+		sleeplog_store_event(now, NB_EV_ALARM_CHANGED, NB_ALARM_CHANGE_REGULAR);
+	}
 	alarm_cfg = *cfg;
 	alarm_saved = true;
 	if (state != NB_STATE_WAKING && state != NB_STATE_WAIT_REPEAT && state != NB_STATE_DONE) {
@@ -284,6 +373,67 @@ void band_set_alarm(const struct nb_alarm_cfg *cfg)
 	if (err) {
 		LOG_WRN("alarm not saved to flash (%d)", err);
 	}
+	ble_status_changed();
+}
+
+/*
+ * A one-off set while the alarm is done for today. If it is for later today, that is the user asking
+ * to be woken again: save this morning's night and arm it now (else the 1 h reset would find it
+ * already missed). Anything else waits for the reset as before. A work item: saving the night
+ * writes flash, which must not run on the Bluetooth thread.
+ */
+static void oneoff_after_wake_fn(struct k_work *w)
+{
+	bool armed = false;
+
+	ARG_UNUSED(w);
+	k_mutex_lock(&lock, K_FOREVER);
+	uint32_t now = band_now_utc();
+	uint32_t t = now ? alarm_oneoff_utc(&oneoff_cfg, tz_offset_min) : 0;
+
+	if (state == NB_STATE_DONE && !(oneoff_cfg.flags & NB_ONEOFF_FLAG_DONE) && t > now &&
+	    t > done_alarm_utc &&
+	    alarm_local_day(t, tz_offset_min) == alarm_local_day(now, tz_offset_min)) {
+		close_night_locked();
+		rearm_locked();
+		armed = true;
+	}
+	k_mutex_unlock(&lock);
+	if (armed) {
+		ble_status_changed();
+	}
+}
+static K_WORK_DEFINE(oneoff_after_wake_work, oneoff_after_wake_fn);
+
+void band_get_oneoff(struct nb_oneoff_cfg *cfg)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	*cfg = oneoff_cfg;
+	k_mutex_unlock(&lock);
+}
+
+void band_set_oneoff(const struct nb_oneoff_cfg *cfg)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	uint32_t now = band_now_utc();
+	bool changed = memcmp(&oneoff_cfg, cfg, sizeof(*cfg)) != 0;
+
+	oneoff_cfg = *cfg; /* a new write clears DONE: the user asked for this alarm */
+	if (changed && now) {
+		sleeplog_store_event(now, NB_EV_ALARM_CHANGED,
+				     cfg->flags ? NB_ALARM_CHANGE_ONEOFF_SET
+						: NB_ALARM_CHANGE_ONEOFF_CLEARED);
+	}
+	if (state == NB_STATE_DONE) {
+		/* Woken already today: see oneoff_after_wake_fn. */
+		k_work_submit(&oneoff_after_wake_work);
+	} else if (state != NB_STATE_WAKING && state != NB_STATE_WAIT_REPEAT) {
+		rearm_locked();
+	}
+	k_mutex_unlock(&lock);
+	k_work_submit(&persist_work);
+	LOG_INF("one-off alarm: %04u-%02u-%02u %02u:%02u flags %u", cfg->year, cfg->month, cfg->day,
+		cfg->hour, cfg->minute, cfg->flags);
 	ble_status_changed();
 }
 
@@ -406,7 +556,7 @@ static void wake_locked(enum nb_wake_reason why)
 	if (why != NB_WAKE_TEST) {
 		/* This alarm is used up, even if it woke early in the window: a dismiss or the end of
 		 * the repeats then re-arms tomorrow's, never this morning's again (fw 0.9 bug). */
-		done_alarm_utc = next_alarm_utc;
+		mark_done_locked();
 		smartwake_disarm(&sw); /* a test at night leaves the night's tracking running */
 		uint8_t ev = why == NB_WAKE_LIGHT_SLEEP ? NB_EV_WOKE_LIGHT
 			     : why == NB_WAKE_EXACT     ? NB_EV_EXACT_ALARM
@@ -516,7 +666,7 @@ static void dismiss_locked(uint8_t how)
 				sleeplog_store_event(now, NB_EV_DISMISSED, how);
 			}
 			if (state == NB_STATE_IN_WINDOW) {
-				done_alarm_utc = next_alarm_utc; /* up early: this alarm is done */
+				mark_done_locked(); /* up early: this alarm is done */
 				smartwake_disarm(&sw);
 			}
 			/* Stop here; the night log carries on, and the band re-arms for the next alarm
@@ -643,10 +793,18 @@ static void end_of_epoch(uint16_t activity, uint32_t active, uint32_t max_step, 
 		rearm_locked();
 		changed = true;
 	}
+	if (now && !next_is_oneoff && alarm_oneoff_expired(&oneoff_cfg, now, tz_offset_min)) {
+		nb_oneoff_cfg_default(&oneoff_cfg); /* its date is over: back to the regular alarm only */
+		k_work_submit(&persist_work);
+		LOG_INF("one-off alarm expired");
+	}
 	if (now && next_alarm_utc && !night_open && state == NB_STATE_WAIT_NIGHT) {
 		enum night_reason why;
 		uint32_t start = night_start_utc(&night_cfg, next_alarm_utc, tz_offset_min,
 						 window_s_locked(), undocked_since_utc, &why);
+
+		start = night_hold_after_save(start, last_night_end_utc, next_alarm_utc,
+					      window_s_locked());
 
 		if (now >= start) {
 			open_night_locked(now, why);
@@ -669,8 +827,7 @@ static void end_of_epoch(uint16_t activity, uint32_t active, uint32_t max_step, 
 		wake_locked(NB_WAKE_LIGHT_SLEEP);
 		changed = true;
 	} else if (r == SMARTWAKE_DEADLINE) {
-		wake_locked((alarm_cfg.flags & NB_ALARM_FLAG_SMARTWAKE) ? NB_WAKE_DEADLINE
-									 : NB_WAKE_EXACT);
+		wake_locked(smart_locked() ? NB_WAKE_DEADLINE : NB_WAKE_EXACT);
 		changed = true;
 	}
 	k_mutex_unlock(&lock);
@@ -764,6 +921,7 @@ int main(void)
 
 	nb_alarm_cfg_default(&alarm_cfg);
 	nb_night_cfg_default(&night_cfg);
+	nb_oneoff_cfg_default(&oneoff_cfg);
 	err = board_io_init();
 	if (err) {
 		LOG_ERR("board_io_init failed (%d)", err);

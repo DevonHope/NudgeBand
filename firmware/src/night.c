@@ -52,3 +52,14 @@ uint32_t night_start_utc(const struct nb_night_cfg *cfg, uint32_t alarm_utc, int
 	}
 	return start;
 }
+
+uint32_t night_hold_after_save(uint32_t start, uint32_t last_end_utc, uint32_t alarm_utc,
+			       uint32_t window_s)
+{
+	uint32_t latest = alarm_utc > window_s ? alarm_utc - window_s : 0;
+
+	if (last_end_utc && start < last_end_utc + NIGHT_GAP_S) {
+		start = last_end_utc + NIGHT_GAP_S;
+	}
+	return start > latest ? latest : start;
+}

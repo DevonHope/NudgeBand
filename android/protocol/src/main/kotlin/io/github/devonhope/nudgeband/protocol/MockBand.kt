@@ -49,6 +49,11 @@ class MockBand(
         private set
     var night = NightConfig()
         private set
+    /** One-off alarm (fw 0.11+). */
+    var oneOff = OneOffAlarm.NONE
+        private set
+    /** Last alarm that woke you (or was dismissed in its window), 0 = none. */
+    private var doneUtc = 0L
     /** Set once the app has written night settings (fw 0.10+). */
     var nightSaved = false
         private set
@@ -68,11 +73,11 @@ class MockBand(
         docked = docked,
         charging = docked && batteryPercent < 100,
         timeSet = time != null,
-        alarmArmed = alarm.enabled && time != null,
+        alarmArmed = time != null && AlarmSchedule.planNext(alarm, oneOff, clock(), offsetMinutes, doneUtc) != null,
         logHasData = epochs.isNotEmpty(),
         alarmSaved = alarmSaved,
         nightSaved = nightSaved,
-        nextAlarmUtc = if (time == null) 0 else AlarmSchedule.nextAlarmUtc(alarm, clock(), offsetMinutes) ?: 0,
+        nextAlarmUtc = if (time == null) 0 else AlarmSchedule.planNext(alarm, oneOff, clock(), offsetMinutes, doneUtc)?.utc ?: 0,
         firmwareMajor = firmwareMajor,
         firmwareMinor = firmwareMinor,
         lastWakeReason = lastWakeReason,
@@ -85,6 +90,7 @@ class MockBand(
         NudgeUuids.TIME -> (time ?: TimeSync(0, 0)).encode()
         NudgeUuids.ALARM -> alarm.encode()
         NudgeUuids.NIGHT -> night.encode()
+        NudgeUuids.ONE_OFF -> oneOff.encode().also { if (oneOff.done) it[1] = (it[1].toInt() or OneOffAlarm.FLAG_DONE).toByte() }
         NudgeUuids.STATUS -> status().encode()
         NudgeUuids.NAME -> BandName.encode(name)
         NudgeUuids.BATTERY_LEVEL -> byteArrayOf(batteryPercent.toByte())
@@ -107,6 +113,7 @@ class MockBand(
                 val cfg = runCatching { AlarmConfig.decode(value) }.getOrNull()
                 if (cfg == null || cfg.validate().isNotEmpty()) Att.VALUE_NOT_ALLOWED
                 else {
+                    if (cfg != alarm) events += LogPacket.Event(0, clock(), LogEventKind.ALARM_CHANGED, 1)
                     alarm = cfg
                     alarmSaved = true
                     notifyStatus(); Att.OK
@@ -122,6 +129,20 @@ class MockBand(
                 else {
                     night = cfg
                     nightSaved = true
+                    notifyStatus(); Att.OK
+                }
+            }
+        }
+        NudgeUuids.ONE_OFF -> {
+            if (value.size != OneOffAlarm.SIZE) Att.INVALID_LENGTH
+            else {
+                val cfg = runCatching { OneOffAlarm.decode(value) }.getOrNull()
+                // Like the firmware: DONE or unknown flag bits are refused.
+                if (cfg == null || cfg.validate().isNotEmpty() || value[1].toInt() and 0xFC != 0) Att.VALUE_NOT_ALLOWED
+                else {
+                    val now = clock()
+                    if (cfg != oneOff) events += LogPacket.Event(0, now, LogEventKind.ALARM_CHANGED, if (cfg.set) 2 else 3)
+                    oneOff = cfg
                     notifyStatus(); Att.OK
                 }
             }
@@ -164,6 +185,7 @@ class MockBand(
             ControlCommand.Dismiss -> {
                 if (state == BandState.WAKING || state == BandState.WAITING_TO_REPEAT) {
                     events += LogPacket.Event(0, clock(), LogEventKind.DISMISSED)
+                    if (lastWakeReason != WakeReason.TEST_BUZZ) markDone(lastWakeUtc)
                     state = BandState.DONE
                     notifyStatus()
                 }
@@ -198,6 +220,12 @@ class MockBand(
         notifyStatus()
         motorCheck = MotorCheck.FELT
         onBuzz(alarm.intensity, alarm.buzzSeconds)
+    }
+
+    /** The alarm at [utc] is used up: no other regular alarm that day, and a one-off is DONE. */
+    fun markDone(utc: Long) {
+        doneUtc = utc
+        if (oneOff.set && oneOff.utc(offsetMinutes)?.let { kotlin.math.abs(it - utc) <= 3600 } == true) oneOff = oneOff.copy(done = true)
     }
 
     private fun indicate(r: ControlResponse) = onNotify(NudgeUuids.CONTROL, r.encode())
