@@ -79,12 +79,12 @@ underside, which touch spring pins in the dock.
 | Area | Status | Notes |
 | --- | --- | --- |
 | Band board (rev C) | ✅ Working | Built and running. The chip, motion sensor, motor driver, charger and LED all respond |
-| Dock board (rev C) | ✅ Working | Passes all 6 checks of the [LED self-test](firmware/dock-selftest/README.md) and runs debugprobe. Flashes the band and shows its logs |
+| Dock board (rev C) | ✅ Working | Passes all 6 checks of the [LED self-test](firmware/dock-selftest/README.md) and runs debugprobe. Flashes the band and shows its logs. The debug link sometimes needs a slight wiggle of the band to connect |
 | Band firmware | 🧪 Beta, worn nightly | **v0.10** on `main` and on the test band: night start setting, 7 nights saved on the band, automatic night download, stricter wake rule, motor self-check, smoother battery %. Latest release is still v0.9 |
 | Android app | 🧪 Beta | **v0.9.0-beta.1** released and in daily use, and it updates itself from this repo's releases. `main` adds background night sync and a "Your sleep" profile |
 | Smart wake | 🧪 Tuning | Wakes in the window on real nights. The first real night showed the rule was too eager, so v0.10 needs about 3 minutes of steady movement. Not yet tried on a full night |
 | Sleep history | 🧪 In test | Nights are saved on the band and downloaded to the phone after the alarm. The profile builds up from past nights (design in [`docs/sleep-profile.md`](docs/sleep-profile.md)) |
-| Charging on the dock | ⚠️ Works, needs a press | Charges when the band is pressed onto the dock. Case rev I and dock rev G add a second magnet pair to fix this, not yet printed |
+| Charging on the dock | ✅ Working | Charges as soon as the band is set on the dock, with no press needed |
 | Band case | ✅ Rev I designed | 0.5 mm taller for room over the cell, separate latch bar, M2.5 screw, wider pin windows, extra magnets. In [`hardware/band/rev-i/case/`](hardware/band/rev-i/case/) |
 | Dock housing | ✅ Rev G designed | Screwed lid and a second magnet pair. In [`hardware/dock/rev-g/case/`](hardware/dock/rev-g/case/). A slanted watch-stand dock is also being designed |
 | Soldering jigs | ✅ Ready | Printed jigs that hold the spring pins straight while you solder them, for the band and the dock, plus a hole gauge. In [`hardware/jigs/`](hardware/jigs/) |
@@ -105,6 +105,7 @@ All tests are on one hand-built band and dock, worn overnight by the maintainer.
 - The alarm fires on time, and the in-app **Stop alarm** popup ends it (from any tab, with the band on the wrist or on the dock)
 - Stopping the alarm inside the smart-wake window, with a two-buzz confirmation
 - Motor self-check: the band uses its own motion sensor to tell whether the buzz was felt
+- Charging on the dock with no press needed
 - Battery percentage while charging, in smooth steps instead of big jumps
 - Whole real nights logged on the band and downloaded to the phone
 
@@ -118,14 +119,14 @@ All tests are on one hand-built band and dock, worn overnight by the maintainer.
 **Still to test**
 
 - **Move to stop** (stop the alarm by getting up and moving around)
-- Printed band case rev I and dock rev G, and whether the extra magnets fix the dock contact
+- Printed band case rev I and dock rev G
 - Battery life over a full charge
 
 ## Known issues
 
-- **Dock contact is marginal.** The band often needs a light press to make good contact on the dock.
-  At rest, the power and ground pins don't touch. Case rev I and dock rev G add a second magnet pair
-  to fix this. They haven't been printed and tried yet.
+- **Debug link through the dock can need a wiggle.** Charging now works with the band just sitting on
+  the dock, but flashing and live logs sometimes need a slight wiggle of the band before the dock
+  connects to it.
 - **Move to stop didn't trigger in its first test.** It has been reworked in v0.10 and needs another test.
 - **Firmware crash after re-docking.** One test hit a Bluetooth stack overflow when the alarm was
   stopped after the band was put back on the dock. v0.10 moves the flash writes out of the Bluetooth
