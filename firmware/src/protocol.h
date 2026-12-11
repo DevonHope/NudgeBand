@@ -21,6 +21,7 @@
 #define NB_UUID_LOG      0x0006
 #define NB_UUID_NAME     0x0007
 #define NB_UUID_MOTION   0x0008
+#define NB_UUID_NIGHT    0x0009
 
 /* Motion stream (debug): u8 count, then count x (i16 x, i16 y, i16 z) in mg. */
 #define NB_MOTION_MAX_SAMPLES 3 /* fits the default ATT MTU of 23 */
@@ -53,12 +54,36 @@ struct NB_PACKED nb_alarm_cfg {
 	uint8_t max_repeats;
 };
 
+/*
+ * Night settings (0x0009, fw 0.10+): when tracking for the night starts. With neither flag set,
+ * the night is the NB_NIGHT_AUTO_H hours before the alarm. With both, whichever comes first.
+ */
+#define NB_NIGHT_VERSION       1
+#define NB_NIGHT_FLAG_AT_TIME  0x01 /* start at hour:minute (local) before the alarm */
+#define NB_NIGHT_FLAG_UNDOCKED 0x02 /* start undock_delay_min after the band leaves the dock */
+#define NB_NIGHT_AUTO_H        9
+#define NB_NIGHT_MAX_DELAY_MIN 120
+#define NB_MOVE_STOP_MIN_S     30
+#define NB_MOVE_STOP_MAX_S     180
+
+struct NB_PACKED nb_night_cfg {
+	uint8_t version;
+	uint8_t flags;
+	uint8_t hour; /* local */
+	uint8_t minute;
+	uint8_t undock_delay_min;
+	uint8_t move_stop_s; /* 0 off, else 30-180: moving this long stops a ringing alarm */
+	uint8_t reserved[2];
+};
+
 enum nb_state {
 	NB_STATE_IDLE = 0,
 	NB_STATE_TRACKING = 1,
 	NB_STATE_IN_WINDOW = 2,
 	NB_STATE_WAKING = 3,
 	NB_STATE_WAIT_REPEAT = 4,
+	NB_STATE_WAIT_NIGHT = 5, /* alarm set, tonight's tracking not started yet (fw 0.10+) */
+	NB_STATE_DONE = 6,       /* alarm done for today; re-arms 1 h after the alarm time (fw 0.10+) */
 };
 
 #define NB_STATUS_VERSION      1
@@ -68,15 +93,19 @@ enum nb_state {
 #define NB_FLAG_ALARM_ARMED    0x08
 #define NB_FLAG_LOG_HAS_DATA   0x10
 #define NB_FLAG_ALARM_SAVED    0x20 /* the alarm was set by the app (kept in flash), not the default */
+#define NB_FLAG_NIGHT_SAVED    0x40 /* night settings set by the app (kept in flash), fw 0.10+ */
+#define NB_FLAG_NIGHT_STARTED  0x80 /* tonight's tracking has started, fw 0.10+ */
 
 /*
  * Advertising: manufacturer data (company 0xFFFF, the "no company" test id) "N", flags.
  * Flag bit 0 asks the paired phone to connect and set the time (clock unset or not synced for
- * NB_TIME_SYNC_EVERY_S). The app scans for it in the background.
+ * NB_TIME_SYNC_EVERY_S). Bit 1 (fw 0.10) says a finished night is saved that the phone hasn't read
+ * yet, so the app downloads it in the background. The app scans for both.
  */
 #define NB_ADV_COMPANY         0xFFFF
 #define NB_ADV_MAGIC           0x4E
 #define NB_ADV_FLAG_TIME_SYNC  0x01
+#define NB_ADV_FLAG_LOG_READY  0x02
 #define NB_TIME_SYNC_EVERY_S   (6u * 3600u)
 
 enum nb_wake_reason {
@@ -123,6 +152,11 @@ enum nb_cp_result {
 #define NB_LOG_DATA  0x01
 #define NB_LOG_EVENT 0x02
 #define NB_LOG_END   0x03
+/* fw 0.10, only when LOG_READ asks for them (flags bit 0): extra detail of the latest night, for
+ * tuning the smart wake and off-wrist detection. */
+#define NB_LOG_TUNE_CFG  0x04
+#define NB_LOG_TUNE_DATA 0x05
+#define NB_LOG_READ_FLAG_TUNING 0x01
 
 struct NB_PACKED nb_log_data_hdr {
 	uint8_t type;
@@ -141,6 +175,42 @@ struct NB_PACKED nb_log_event {
 	uint8_t arg;
 };
 
+/* Sleep log EVENT codes */
+enum nb_log_event_code {
+	NB_EV_WINDOW_STARTED = 1,
+	NB_EV_WOKE_LIGHT = 2,
+	NB_EV_WOKE_DEADLINE = 3,
+	NB_EV_DISMISSED = 4,
+	NB_EV_DOCKED = 5,
+	NB_EV_UNDOCKED = 6,
+	NB_EV_EXACT_ALARM = 7,
+	NB_EV_NIGHT_STARTED = 8, /* arg: 1 at the set time, 2 after undocking, 3 automatic */
+};
+
+/* How the latest night was measured (one per LOG_READ with tuning). */
+struct NB_PACKED nb_log_tune_cfg {
+	uint8_t type;
+	uint16_t seq;
+	uint32_t start_utc;  /* first epoch, as in DATA */
+	uint16_t odr_x10;    /* accelerometer rate, Hz x 10 (125 = 12.5 Hz) */
+	uint8_t range_g;     /* full scale, g */
+	uint8_t mode;        /* 1 = low-power mode 1 (12-bit) */
+	uint8_t deadband_mg; /* ACTIVITY_DEADBAND_MG */
+	uint8_t temp_every;  /* epochs between temperature readings */
+};
+
+/* Per epoch: 3 bytes {active steps (0-255), largest step / 16 mg (0-255), temperature}. */
+struct NB_PACKED nb_log_tune_hdr {
+	uint8_t type;
+	uint16_t seq;
+	uint32_t first_epoch_utc;
+	uint8_t count;
+	/* followed by count x {u8 active, u8 max_step_16mg, u8 temp} */
+};
+
+/* Temperature byte: (C - 10) x 4, so 0.25 C steps from 10 C; 0xFF = not read this epoch. */
+#define NB_TUNE_TEMP_NONE 0xFF
+
 struct NB_PACKED nb_log_end {
 	uint8_t type;
 	uint16_t seq;
@@ -150,15 +220,21 @@ struct NB_PACKED nb_log_end {
 _Static_assert(sizeof(struct nb_time) == 8, "Time is 8 bytes");
 _Static_assert(sizeof(struct nb_alarm_cfg) == 12, "Alarm config is 12 bytes");
 _Static_assert(sizeof(struct nb_status) == 18, "Status is 18 bytes");
+_Static_assert(sizeof(struct nb_night_cfg) == 8, "Night settings are 8 bytes");
 _Static_assert(sizeof(struct nb_log_data_hdr) == 9, "Log DATA header is 9 bytes");
 _Static_assert(sizeof(struct nb_log_event) == 9, "Log EVENT is 9 bytes");
 _Static_assert(sizeof(struct nb_log_end) == 5, "Log END is 5 bytes");
+_Static_assert(sizeof(struct nb_log_tune_cfg) == 13, "Log TUNE_CFG is 13 bytes");
+_Static_assert(sizeof(struct nb_log_tune_hdr) == 8, "Log TUNE_DATA header is 8 bytes");
 
 /* Defaults from the spec. */
 void nb_alarm_cfg_default(struct nb_alarm_cfg *cfg);
 
 /* True if every field is in range (the band answers ATT 0x13 otherwise). */
 bool nb_alarm_cfg_valid(const struct nb_alarm_cfg *cfg);
+
+void nb_night_cfg_default(struct nb_night_cfg *cfg);
+bool nb_night_cfg_valid(const struct nb_night_cfg *cfg);
 
 /* True if a Time write is plausible: after 2024-01-01, UTC offset -12 h to +14 h, reserved 0. */
 #define NB_TIME_MIN_UTC 1704067200u

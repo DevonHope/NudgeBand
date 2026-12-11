@@ -227,6 +227,16 @@ int haptics_start(uint8_t intensity, uint8_t pattern, uint8_t ramp_s, uint8_t bu
 	return 0;
 }
 
+int haptics_confirm(uint8_t intensity)
+{
+	int err = haptics_start(intensity, 2, 0, 1); /* heartbeat pattern: two beats in 450 ms */
+
+	if (err == 0) {
+		total_ms = 500; /* just the two beats, not the full second */
+	}
+	return err;
+}
+
 void haptics_stop(void)
 {
 	running = false;

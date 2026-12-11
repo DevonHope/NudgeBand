@@ -47,6 +47,11 @@ class MockBand(
     /** Like the firmware's flash copy: set once the app has written an alarm. */
     var alarmSaved = false
         private set
+    var night = NightConfig()
+        private set
+    /** Set once the app has written night settings (fw 0.10+). */
+    var nightSaved = false
+        private set
     private var state = BandState.IDLE
     private var lastWakeReason = WakeReason.NONE
     private var lastWakeUtc = 0L
@@ -64,6 +69,7 @@ class MockBand(
         alarmArmed = alarm.enabled && time != null,
         logHasData = epochs.isNotEmpty(),
         alarmSaved = alarmSaved,
+        nightSaved = nightSaved,
         nextAlarmUtc = if (time == null) 0 else AlarmSchedule.nextAlarmUtc(alarm, clock(), offsetMinutes) ?: 0,
         firmwareMajor = firmwareMajor,
         firmwareMinor = firmwareMinor,
@@ -75,6 +81,7 @@ class MockBand(
     fun read(uuid: UUID): ByteArray = when (uuid) {
         NudgeUuids.TIME -> (time ?: TimeSync(0, 0)).encode()
         NudgeUuids.ALARM -> alarm.encode()
+        NudgeUuids.NIGHT -> night.encode()
         NudgeUuids.STATUS -> status().encode()
         NudgeUuids.NAME -> BandName.encode(name)
         NudgeUuids.BATTERY_LEVEL -> byteArrayOf(batteryPercent.toByte())
@@ -99,6 +106,19 @@ class MockBand(
                 else {
                     alarm = cfg
                     alarmSaved = true
+                    notifyStatus(); Att.OK
+                }
+            }
+        }
+        NudgeUuids.NIGHT -> {
+            if (value.size != NightConfig.SIZE) Att.INVALID_LENGTH
+            else {
+                val cfg = runCatching { NightConfig.decode(value) }.getOrNull()
+                // Like the firmware: unknown flag bits or out-of-range values are refused.
+                if (cfg == null || cfg.validate().isNotEmpty() || value[1].toInt() and 0xFC != 0 || value[6].toInt() != 0 || value[7].toInt() != 0) Att.VALUE_NOT_ALLOWED
+                else {
+                    night = cfg
+                    nightSaved = true
                     notifyStatus(); Att.OK
                 }
             }
@@ -140,7 +160,7 @@ class MockBand(
             ControlCommand.Dismiss -> {
                 if (state == BandState.WAKING || state == BandState.WAITING_TO_REPEAT) {
                     events += LogPacket.Event(0, clock(), LogEventKind.DISMISSED)
-                    state = BandState.IDLE
+                    state = BandState.DONE
                     notifyStatus()
                 }
                 indicate(ControlResponse(cmd.opcode, ControlResult.OK))
@@ -185,12 +205,16 @@ class MockBand(
         notifyStatus()
     }
 
+    private var nightsSimulated = 0
+
     /**
      * Pretends the band was worn last night: fills the log with a made-up night that ends at the
-     * most recent alarm time, and runs the smart-wake rule over it, as the firmware would.
+     * most recent alarm time, and runs the smart-wake rule over it, as the firmware would. Each
+     * further call adds the night before the earliest one so far, so a few taps give a few nights.
      */
     fun simulateNight(hours: Double = 7.5): AlarmSchedule.WakeDecision {
-        val alarmUtc = AlarmSchedule.previousAlarmUtc(alarm, clock(), offsetMinutes)
+        val alarmUtc = AlarmSchedule.previousAlarmUtc(alarm, clock() - nightsSimulated * 86_400L, offsetMinutes)
+        nightsSimulated++
         val epochSeconds = SleepScorer.EPOCH_SECONDS
         val start = alarmUtc - (hours * 3600).toLong()
         val night = mutableListOf<Epoch>()
@@ -208,7 +232,7 @@ class MockBand(
         repeat(6) {
             kept += Epoch(after, 4000 + random.nextInt(4000)); after += epochSeconds
         }
-        epochs.removeAll { it.utc >= start }
+        epochs.removeAll { it.utc >= start && it.utc < alarmUtc + 15 * 60 }
         epochs += kept
         val windowStart = alarmUtc - alarm.windowMinutes * 60L
         events += LogPacket.Event(0, windowStart, LogEventKind.WINDOW_STARTED)

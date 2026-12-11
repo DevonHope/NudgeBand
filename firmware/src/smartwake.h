@@ -52,11 +52,15 @@ void smartwake_default_cfg(struct smartwake_cfg *cfg);
 void smartwake_arm(struct smartwake *sw, const struct smartwake_cfg *cfg, uint32_t alarm_s);
 void smartwake_disarm(struct smartwake *sw);
 
+/* The alarm or window changed during the night: keep the night so far, aim at the new alarm. */
+void smartwake_retarget(struct smartwake *sw, uint32_t alarm_s, uint32_t window_s);
+
 /* Current threshold, from the night so far. */
 uint16_t smartwake_threshold(const struct smartwake *sw);
 
 /*
- * Record the epoch that ended at `now_s` with the given activity and decide.
+ * Record the epoch that ended at `now_s` with the given activity and decide. ACTIVITY_NONE
+ * (0xFFFF, docked) epochs are left out of the night and can't count as light sleep.
  * Returns SMARTWAKE_NONE while not armed. After a wake result the caller disarms.
  */
 enum smartwake_result smartwake_feed(struct smartwake *sw, uint32_t now_s, uint16_t activity);

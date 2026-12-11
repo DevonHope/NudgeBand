@@ -13,6 +13,10 @@ int haptics_init(void);
  */
 int haptics_start(uint8_t intensity, uint8_t pattern, uint8_t ramp_s, uint8_t buzz_s);
 void haptics_stop(void);
+
+/* "Alarm off" confirmation: two short beats (150 ms on, 150 off, 150 on). Blocks briefly on I2C:
+ * call from a work item or the main thread, not from a Bluetooth callback. */
+int haptics_confirm(uint8_t intensity);
 bool haptics_busy(void);
 
 #endif

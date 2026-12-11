@@ -8,6 +8,7 @@ enum class LogEventKind(val code: Int, val label: String) {
     DOCKED(5, "Put on dock"),
     UNDOCKED(6, "Taken off dock"),
     EXACT_ALARM(7, "Exact alarm"),
+    NIGHT_STARTED(8, "Night started"),
     UNKNOWN(0, "Unknown event");
 
     companion object {
@@ -35,6 +36,20 @@ sealed class LogPacket {
 
     data class End(override val sequence: Int, val packetCount: Int) : LogPacket()
 
+    /** fw 0.10 (LOG_READ flags bit 0): how the latest night was measured. */
+    data class TuneConfig(
+        override val sequence: Int,
+        val startUtc: Long,
+        val odrX10: Int,
+        val rangeG: Int,
+        val mode: Int,
+        val deadbandMg: Int,
+        val tempEvery: Int,
+    ) : LogPacket()
+
+    /** fw 0.10: per-epoch detail of the latest night, from [startUtc] on. */
+    data class TuneData(override val sequence: Int, val startUtc: Long, val epochs: List<TuneEpoch>) : LogPacket()
+
     fun encode(): ByteArray = when (this) {
         is Data -> {
             val w = ByteWriter(DATA_HEADER + activity.size * 2)
@@ -44,12 +59,21 @@ sealed class LogPacket {
         }
         is Event -> ByteWriter(9).u8(TYPE_EVENT).u16(sequence).u32(utc).u8(kind.code).u8(argument).bytes
         is End -> ByteWriter(5).u8(TYPE_END).u16(sequence).u16(packetCount).bytes
+        is TuneConfig -> ByteWriter(13).u8(TYPE_TUNE_CFG).u16(sequence).u32(startUtc).u16(odrX10)
+            .u8(rangeG).u8(mode).u8(deadbandMg).u8(tempEvery).bytes
+        is TuneData -> {
+            val w = ByteWriter(8 + epochs.size * 3).u8(TYPE_TUNE_DATA).u16(sequence).u32(startUtc).u8(epochs.size)
+            epochs.forEach { w.u8(it.active).u8(it.maxStepCode).u8(it.tempCode) }
+            w.bytes
+        }
     }
 
     companion object {
         const val TYPE_DATA = 1
         const val TYPE_EVENT = 2
         const val TYPE_END = 3
+        const val TYPE_TUNE_CFG = 4
+        const val TYPE_TUNE_DATA = 5
         const val DATA_HEADER = 9
 
         /** Activity value meaning "no data" (off wrist, docked, or not running). */
@@ -73,17 +97,42 @@ sealed class LogPacket {
                 }
                 TYPE_EVENT -> Event(seq, r.u32(), LogEventKind.fromCode(r.u8()), r.u8())
                 TYPE_END -> End(seq, r.u16())
+                TYPE_TUNE_CFG -> TuneConfig(seq, r.u32(), r.u16(), r.u8(), r.u8(), r.u8(), r.u8())
+                TYPE_TUNE_DATA -> {
+                    val start = r.u32()
+                    val n = r.u8()
+                    if (r.remaining < n * 3) throw ProtocolException("TUNE packet says $n epochs but is short")
+                    TuneData(seq, start, List(n) { TuneEpoch(r.u8(), r.u8(), r.u8()) })
+                }
                 else -> throw ProtocolException("unknown log packet type $type")
             }
         }
     }
 }
 
+/**
+ * Tuning detail of one epoch (fw 0.10): sample steps above the deadband (0-255), largest step in
+ * 16 mg units (0-255), temperature byte ((C - 10) x 4, 0xFF = not read this epoch).
+ */
+data class TuneEpoch(val active: Int, val maxStepCode: Int, val tempCode: Int) {
+    val maxStepMg get() = maxStepCode * 16
+    val tempC: Double? get() = if (tempCode == 0xFF) null else 10.0 + tempCode / 4.0
+}
+
+/** The latest night's tuning detail, as the band sent it. */
+data class TuningNight(val config: LogPacket.TuneConfig, val epochs: List<Pair<Long, TuneEpoch>>)
+
 data class Epoch(val utc: Long, val activity: Int) {
     val hasData get() = activity != LogPacket.NO_DATA
 }
 
-data class SleepLog(val epochSeconds: Int, val epochs: List<Epoch>, val events: List<LogPacket.Event>) {
+data class SleepLog(
+    val epochSeconds: Int,
+    val epochs: List<Epoch>,
+    val events: List<LogPacket.Event>,
+    /** Only on a fresh download that asked for it; not kept in the phone's merged log. */
+    val tuning: TuningNight? = null,
+) {
     /** Splits the log into nights: a gap or a no-data stretch of [gapMinutes] or more starts a new night. */
     fun nights(gapMinutes: Int = 60, minMinutes: Int = 60): List<SleepLog> {
         val result = mutableListOf<SleepLog>()
@@ -120,6 +169,9 @@ class LogAssembler {
     var finished = false
         private set
 
+    /** Packets received so far (to tell a slow download from a stalled one). */
+    val received: Int get() = packets.size
+
     /** Returns true once the END packet has arrived. */
     fun add(raw: ByteArray): Boolean = add(LogPacket.decode(raw))
 
@@ -147,7 +199,16 @@ class LogAssembler {
         val epochs = data.flatMap { d ->
             d.activity.mapIndexed { i, a -> Epoch(d.startUtc + i.toLong() * d.epochSeconds, a) }
         }.sortedBy { it.utc }
-        return SleepLog(epochSeconds, epochs, packets.filterIsInstance<LogPacket.Event>().sortedBy { it.utc })
+        val cfg = packets.filterIsInstance<LogPacket.TuneConfig>().firstOrNull()
+        val tuning = cfg?.let { c ->
+            TuningNight(
+                c,
+                packets.filterIsInstance<LogPacket.TuneData>().flatMap { d ->
+                    d.epochs.mapIndexed { i, e -> (d.startUtc + i.toLong() * epochSeconds) to e }
+                },
+            )
+        }
+        return SleepLog(epochSeconds, epochs, packets.filterIsInstance<LogPacket.Event>().sortedBy { it.utc }, tuning)
     }
 }
 

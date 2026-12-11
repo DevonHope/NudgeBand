@@ -18,6 +18,7 @@ object NudgeUuids {
     val LOG: UUID = nudge(0x0006)
     val NAME: UUID = nudge(0x0007)
     val MOTION: UUID = nudge(0x0008)
+    val NIGHT: UUID = nudge(0x0009)
 
     val BATTERY_SERVICE: UUID = sig(0x180F)
     val BATTERY_LEVEL: UUID = sig(0x2A19)

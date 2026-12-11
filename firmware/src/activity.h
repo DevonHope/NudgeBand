@@ -28,12 +28,19 @@ struct activity_acc {
 	struct accel_sample prev;
 	bool have_prev;
 	uint32_t sum; /* mg above the deadband, this epoch */
+	/* Tuning detail for this epoch (tunelog.h); cleared by activity_end_epoch(). */
+	uint32_t active;   /* sample steps above the deadband */
+	uint32_t max_step; /* largest step, mg */
 };
 
 void activity_reset(struct activity_acc *acc);
 
 /* Add samples (may be called many times per epoch, e.g. once per FIFO read). */
 void activity_add(struct activity_acc *acc, const struct accel_sample *s, uint32_t n);
+
+/* Drop samples (the motor was running): adds nothing, and the next change isn't measured across
+ * the gap. */
+void activity_skip(struct activity_acc *acc);
 
 /*
  * Finish the epoch: returns its activity (saturated to ACTIVITY_MAX) and clears the sum.

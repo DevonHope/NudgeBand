@@ -23,17 +23,22 @@ class TimeSyncReceiver : BroadcastReceiver() {
             @Suppress("DEPRECATION")
             intent.getParcelableArrayListExtra(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT)
         } ?: return
-        val result = results.firstOrNull {
-            Advertising.wantsTimeSync(it.scanRecord?.getManufacturerSpecificData(Advertising.COMPANY_ID))
-        } ?: return
-        if (TimeSyncScan.appConnected) return // the open app already set the time on connect
+        fun data(r: ScanResult) = r.scanRecord?.getManufacturerSpecificData(Advertising.COMPANY_ID)
+        val nights = results.firstOrNull { Advertising.wantsLogSync(data(it)) }
+        val result = nights ?: results.firstOrNull { Advertising.wantsTimeSync(data(it)) } ?: return
+        // The open app sets the time and downloads nights itself while connected.
+        if (TimeSyncScan.appConnected) return
         if (!TimeSyncScan.claimAttempt(context)) return
-        Log.i("NudgeBand", "band asked for the time: syncing in the background")
+        Log.i("NudgeBand", if (nights != null) "band saved a night: downloading in the background" else "band asked for the time: syncing in the background")
         val pending = goAsync()
         scope.launch {
             try {
                 // A background broadcast may run up to about a minute; stay well inside it.
-                withTimeoutOrNull(30_000) { TimeSyncScan.syncOnce(context.applicationContext, result.device) }
+                if (nights != null) {
+                    withTimeoutOrNull(50_000) { TimeSyncScan.syncNights(context.applicationContext, result.device) }
+                } else {
+                    withTimeoutOrNull(30_000) { TimeSyncScan.syncOnce(context.applicationContext, result.device) }
+                }
             } finally {
                 pending.finish()
             }

@@ -52,12 +52,39 @@ class ProtocolTest {
     }
 
     @Test fun controlRoundTrips() {
-        listOf(ControlCommand.TestBuzz(200, 3), ControlCommand.StopBuzz, ControlCommand.LogRead(1234),
+        listOf(ControlCommand.TestBuzz(200, 3), ControlCommand.StopBuzz, ControlCommand.LogRead(1234), ControlCommand.LogRead(1234, ControlCommand.LogRead.FLAG_TUNING),
             ControlCommand.LogClear, ControlCommand.Dismiss, ControlCommand.Identify).forEach {
             assertEquals(it, ControlCommand.decode(it.encode()))
         }
         val r = ControlResponse(3, ControlResult.BUSY)
         assertEquals(r, ControlResponse.decode(r.encode()))
+    }
+
+    @Test fun logReadKeepsTheOldFormWithoutFlags() {
+        assertEquals(5, ControlCommand.LogRead(7).encode().size) // fw 0.9 rejects 6 bytes
+        assertEquals(6, ControlCommand.LogRead(7, 1).encode().size)
+    }
+
+    @Test fun tuningPacketsReachTheLog() {
+        val cfg = LogPacket.TuneConfig(1, 1_000_000, 125, 2, 1, 20, 10)
+        val d = LogPacket.TuneData(2, 1_000_000, listOf(TuneEpoch(12, 30, 94), TuneEpoch(255, 255, 0xFF)))
+        // Firmware layout: 13-byte config, 8-byte data header + 3 bytes per epoch.
+        assertEquals(13, cfg.encode().size)
+        assertEquals(14, d.encode().size)
+        assertEquals(cfg, LogPacket.decode(cfg.encode()))
+        assertEquals(d, LogPacket.decode(d.encode()))
+        val asm = LogAssembler()
+        asm.add(LogPacket.Data(0, 1_000_000, 30, listOf(460, 470)))
+        asm.add(cfg)
+        asm.add(d)
+        asm.add(LogPacket.End(3, 3))
+        val t = asm.result().tuning!!
+        assertEquals(125, t.config.odrX10)
+        assertEquals(1_000_030L, t.epochs[1].first)
+        assertEquals(33.5, t.epochs[0].second.tempC)
+        assertEquals(480, t.epochs[0].second.maxStepMg)
+        assertEquals(null, t.epochs[1].second.tempC)
+        assertEquals(null, LogAssembler().apply { add(LogPacket.End(0, 0)) }.result().tuning)
     }
 
     @Test fun shortPacketsThrow() {
