@@ -7,7 +7,7 @@ held flat against the top pad by the board's own weight (or a finger). Solder fr
 what makes the pin square to the board: a flange clamped flat on a flat face can't tilt. The bores only set where
 each pin stands.
 
-  BAND jig: the contact carrier (../band/rev-X/contact-carrier, 1.6 mm FR4, 0906-2-15-20-75-14-11-0 pins). Takes the
+  BAND jig: the contact carrier (../band/rev-X/contact-carrier, 1.6 mm FR4, 0906-3-15-20-75-14-11-0 pins from case rev I; rev H and older 0906-2: set A_BAND 5.00). Takes the
   whole 6-up panel as it comes from the fab (48.2 x 29.1 mm, dropped into a shallow frame), or any number of loose
   carriers (each sits on its own 4 pins; the pins locate it). 24 pin seats on the panel's grid.
   DOCK jig: the dock PCB (dock rev C/D/E, 40 x 26.5 mm, 0906-4-15-20-75-14-11-0 pins). The board's top side is
@@ -31,14 +31,23 @@ from build123d import (Align, Axis, Box, Color, Cylinder, Pos, Rectangle, Rectan
 # ---- Mill-Max 0906 (catalogue): flange Ø1.83 x 0.41, body Ø1.50 to 2.69 below... (from the flange's board face),
 # plunger Ø1.07, tail Ø0.43 x 1.75; A = flange board face to free tip: -2 5.00, -4 5.99
 FLANGE_D, FLANGE_T, BODY_D, BODY_L, PLUNGER_D, TAIL_D, TAIL_L = 1.83, 0.41, 1.50, 2.69, 1.07, 0.43, 1.75
-A_BAND, A_DOCK = 5.00, 5.99
+A_BAND, A_DOCK = 5.51, 5.99   # band: 0906-3 from case rev I (rev H and older: 0906-2, 5.00)
 
-# ---- jig fits (FDM holes print about 0.1 to 0.15 mm small; ream with a 1.6 mm drill by hand if a pin won't drop in)
+# ---- jig fits (FDM holes print 0.1 to 0.3 mm small)
 SEAT_DEPTH = 0.32          # flange seat below the support plane: flange 0.09 proud (0.41 - 0.32)
 SEAT_D = 2.30              # flange seat Ø (flange 1.83): one stadium per pin pair at 2.2 mm pitch
 BODY_BORE = 1.70           # body Ø1.50
 BODY_BORE_L = 2.6          # straight body bore below the seat (body is 2.28 long below the flange)
 PLUNGER_BORE = 1.35        # plunger Ø1.07, through to the bottom (the plunger hangs free, never compressed)
+# 2026-12-08, second widening: the pins wouldn't go in at all (the Ø1.8 flange rim and Ø1.35/1.6 plunger bores printed
+# too small for the 1.63 knurl / 1.07 plunger). Now nothing tight: the flange no longer rests on a rim, the PLUNGER TIP
+# stands on the floor of a blind bore, which puts the flange 0.09 proud of the support plane (z GROW), as before.
+# Seat Ø2.80 x 0.60 (flange 1.83, clear all round); body Ø2.20 per pair (body/knurl 1.50/1.63); plunger Ø1.70 each,
+# blind, floor at GROW - A (plunger 1.07). The board laid on top presses every flange flat, which squares the pins.
+# 2026-12-08 hole gauge (hole-gauge/): the user's printer gives the best fit on the Ø1.07 plunger with a Ø1.5 hole,
+# i.e. model each hole about 0.43 mm over the part: plunger 1.5, body/knurl (1.63) 2.1, flange (1.83) 2.3 -> 2.4.
+PIN_FIT = dict(seat=2.40, seat_depth=0.60, body=2.10, plunger=1.50)
+BAND_FIT = DOCK_FIT = PIN_FIT
 FRAME_CLR = 0.35           # board / panel outline to its frame wall
 FRAME_H = 1.0              # frame wall above the support plane (the board is 1.6 thick: its back stays clear)
 GROW = 0.09                # z of the board's top face when resting on the flanges
@@ -47,7 +56,7 @@ BAND_COLS = (131.5, 138.7, 145.9, 153.1, 160.3, 167.5)       # panel: contact-ca
 BAND_PIN_Y = (101.1, 103.3, 111.7, 113.9)                    # SWDCLK, SWDIO, GND, VIN
 BAND_PANEL = (125.4, 173.6, 92.95, 122.05)
 BAND_CARRIERS = [(x - 1.1, x + 1.1, 99.95, 115.05) for x in BAND_COLS]   # 2.2 x 15.1 each
-BAND_BOTTOM = -7.0         # plunger tip at GROW - 5.00 = -4.91
+BAND_BOTTOM = -7.0         # plunger tip at GROW - 5.51 = -5.42
 
 DOCK_PIN_X, DOCK_PIN_Y = 131.5, (101.1, 103.3, 111.7, 113.9)  # P1..P4, dock-pcb-rev-c.kicad_pcb
 DOCK_PCB = (100.0, 140.0, 97.5, 124.0)                         # 1.0 mm corner radius
@@ -86,16 +95,17 @@ def stadium(x, ya, yb, d, z0, z1):
     return extrude(f, z1 - z0)
 
 
-def pin_cuts(x, ys, bottom):
-    """seats and body bores (one stadium per pair), plunger bores through the bottom"""
+def pin_cuts(x, ys, a, fit=PIN_FIT):
+    """seats and body bores (one stadium per pair), blind plunger bores: the plunger tip stands on the floor"""
+    f = fit
+    floor = GROW - a
     c = None
     for ya, yb in ((ys[0], ys[1]), (ys[2], ys[3])):
-        s = stadium(x, ya, yb, SEAT_D, -SEAT_DEPTH, 1.0)
+        s = stadium(x, ya, yb, f["seat"], -f["seat_depth"], 1.0)
+        s += stadium(x, ya, yb, f["body"], -SEAT_DEPTH - BODY_BORE_L, 0)   # merged per pair: no thin web
         c = s if c is None else c + s
-    for ya, yb in ((ys[0], ys[1]), (ys[2], ys[3])):       # body bores merged per pair: a single 0.5 mm web won't print
-        c += stadium(x, ya, yb, BODY_BORE, -SEAT_DEPTH - BODY_BORE_L, 0)
-    for y in ys:                                            # plunger bores keep their own holes (0.85 mm web): they set y
-        c += cyl(x, y, PLUNGER_BORE, bottom - 1, 0)
+    for y in ys:                                            # plunger bores keep their own holes: they set y
+        c += cyl(x, y, f["plunger"], floor, 0)
     return c
 
 
@@ -114,9 +124,9 @@ def make_band_jig():
     for x in (x0 + 8, x1 - 8):                                                         # finger notches, front and back
         for y in (y0 - c - MARGIN - 1, y1 + c + MARGIN + 1):
             j -= cyl(x, y, 9.0, 0, FRAME_H + 1)
+    j = chamfer(j.edges().group_by(Axis.Z)[0], 0.4)                                   # elephant's foot (outline only)
     for x in BAND_COLS:
-        j -= pin_cuts(x, BAND_PIN_Y, BAND_BOTTOM)
-    j = chamfer(j.edges().group_by(Axis.Z)[0], 0.4)                                   # elephant's foot
+        j -= pin_cuts(x, BAND_PIN_Y, A_BAND, BAND_FIT)
     return j
 
 
@@ -138,8 +148,8 @@ def make_dock_jig():
     j += box(ux0 + 1.0, ux1 - 1.0, uy0 + 1.0, y1 - 0.5, -DOCK_DEEP_D - 0.01, -DOCK_USB_STOP)
     for x, y in ((x0 + 6, y0 - c - MARGIN - 1), (x1 - 6, y0 - c - MARGIN - 1)):        # finger notches at the front
         j -= cyl(x, y, 9.0, 0, FRAME_H + 1)
-    j -= pin_cuts(DOCK_PIN_X, ys, DOCK_BOTTOM)
-    j = chamfer(j.edges().group_by(Axis.Z)[0], 0.4)
+    j = chamfer(j.edges().group_by(Axis.Z)[0], 0.4)                                   # before the pin holes
+    j -= pin_cuts(DOCK_PIN_X, ys, A_DOCK, DOCK_FIT)
     return j
 
 
@@ -153,7 +163,7 @@ def checks(name, jig, pins, board):
     print(f"{name}: valid, {bb.size.X:.1f} x {bb.size.Y:.1f} x {bb.size.Z:.2f} mm, volume {jig.volume:.0f} mm3")
     print(f"  pins vs jig: {_v(pins & jig)}  board vs jig: {_v(board & jig)}  pins vs board (tails in holes): "
           f"{_v(pins & board)}")
-    print(f"  pins dropped 0.1 mm (flange on the seat): {_v(Pos(0, 0, -0.1) * pins & jig)} mm3 (> 0)")
+    print(f"  pins dropped 0.1 mm (plunger tips on the floor): {_v(Pos(0, 0, -0.1) * pins & jig)} mm3 (> 0)")
 
 
 DOCK_KICAD = Path(__file__).resolve().parents[1] / "dock" / "rev-d" / "pcb" / "dock-pcb-rev-c.kicad_pcb"
