@@ -35,4 +35,15 @@ enum night_reason {
 uint32_t night_start_utc(const struct nb_night_cfg *cfg, uint32_t alarm_utc, int16_t tz_offset_min,
 			 uint32_t window_s, uint32_t undocked_since_utc, enum night_reason *reason);
 
+/*
+ * Never start a new night within NIGHT_GAP_S after the last one was saved (2026-12-11: a night
+ * started right after the morning save). It still starts by the wake window (smart wake needs a
+ * night), so an alarm set for later today gets a short night.
+ * last_end_utc: when the last night was saved, 0 = unknown.
+ */
+#define NIGHT_GAP_S (2u * 3600u)
+
+uint32_t night_hold_after_save(uint32_t start, uint32_t last_end_utc, uint32_t alarm_utc,
+			       uint32_t window_s);
+
 #endif

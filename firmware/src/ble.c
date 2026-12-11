@@ -37,6 +37,7 @@ static const struct bt_uuid_128 uuid_log = BT_UUID_INIT_128(NB_UUID(NB_UUID_LOG)
 static const struct bt_uuid_128 uuid_name = BT_UUID_INIT_128(NB_UUID(NB_UUID_NAME));
 static const struct bt_uuid_128 uuid_motion = BT_UUID_INIT_128(NB_UUID(NB_UUID_MOTION));
 static const struct bt_uuid_128 uuid_night = BT_UUID_INIT_128(NB_UUID(NB_UUID_NIGHT));
+static const struct bt_uuid_128 uuid_oneoff = BT_UUID_INIT_128(NB_UUID(NB_UUID_ONEOFF));
 
 static bool status_notify;
 static bool control_indicate;
@@ -157,6 +158,33 @@ static ssize_t write_night(struct bt_conn *conn, const struct bt_gatt_attr *attr
 	return len;
 }
 
+/* --- One-off alarm --- */
+
+static ssize_t read_oneoff(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+			   uint16_t len, uint16_t offset)
+{
+	struct nb_oneoff_cfg c;
+
+	band_get_oneoff(&c);
+	return bt_gatt_attr_read(conn, attr, buf, len, offset, &c, sizeof(c));
+}
+
+static ssize_t write_oneoff(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+			    const void *buf, uint16_t len, uint16_t offset, uint8_t flags)
+{
+	struct nb_oneoff_cfg c;
+
+	if (offset != 0 || len != sizeof(c)) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+	}
+	memcpy(&c, buf, sizeof(c));
+	if (!nb_oneoff_cfg_valid(&c)) {
+		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+	}
+	band_set_oneoff(&c);
+	return len;
+}
+
 /* --- Band name --- */
 
 /*
@@ -256,6 +284,9 @@ BT_GATT_SERVICE_DEFINE(nb_svc,
 	BT_GATT_CHARACTERISTIC(&uuid_night.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
 			       BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT, read_night,
 			       write_night, NULL),
+	BT_GATT_CHARACTERISTIC(&uuid_oneoff.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
+			       BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT, read_oneoff,
+			       write_oneoff, NULL),
 );
 
 /* Attribute indexes in nb_svc.attrs (value attributes) */

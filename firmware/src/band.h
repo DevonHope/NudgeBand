@@ -9,7 +9,7 @@
 #include "protocol.h"
 
 #define FW_MAJOR 0
-#define FW_MINOR 10
+#define FW_MINOR 11
 
 /* UTC now, or 0 if the phone has not set the time since power-up. */
 uint32_t band_now_utc(void);
@@ -19,6 +19,10 @@ void band_get_time(struct nb_time *t);
 
 void band_get_alarm(struct nb_alarm_cfg *cfg);
 void band_set_alarm(const struct nb_alarm_cfg *cfg); /* already validated */
+
+/* One-off alarm (fw 0.11): replaces the regular alarm on its date (kept in flash). */
+void band_get_oneoff(struct nb_oneoff_cfg *cfg);
+void band_set_oneoff(const struct nb_oneoff_cfg *cfg); /* already validated */
 
 void band_get_status(struct nb_status *st);
 
