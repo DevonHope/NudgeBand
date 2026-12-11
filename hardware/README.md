@@ -3,7 +3,7 @@
 Everything is grouped by **what it is** (band or dock), then **revision**, then **PCB or printed case**:
 every revision folder carries its own `pcb/` and its own `case/` (the models to print).
 Build the rev C boards (rev B plus the 2026-11-08 review fixes; every part assembled by JLCPCB) with **band case
-rev H** and **dock rev E**: both close with a hook latch and M2.5 socket cap screws (no printed alignment pins). Rev A to rev C are kept unchanged
+rev I** and **dock rev G**: both close with a hook latch and M2.5 socket cap screws (no printed alignment pins). Rev A to rev C are kept unchanged
 for reference: a new revision always gets its own folder.
 
 ```
@@ -41,6 +41,11 @@ hardware/
 │   │   ├── pcb/             copy of rev C's board (unchanged)
 │   │   ├── case/            shell + wrist cover + latch bar + dev shell rev H
 │   │   └── contact-carrier/ same carrier as rev E (unchanged)
+│   ├── rev-i/               build this: rev H 0.5 mm taller (room over the cell), lower motor pedestal, 0906-3 band pins,
+│   │   │                    second magnet pair at the pin end (needs dock rev G)
+│   │   ├── pcb/             copy of rev C's board (unchanged)
+│   │   ├── case/            shell + wrist cover + latch bar + dev shell rev I
+│   │   └── contact-carrier/ same carrier PCB, 0906-3 pins
 │   └── archive/flex-rev-a/  early flex-PCB design (not built)
 ├── dock/                    the charging / programming dock
 │   ├── rev-a/
@@ -55,17 +60,21 @@ hardware/
 │   ├── rev-d/               rev C PCB, housing with a hook lip + snap clip (printed loose)
 │   │   ├── pcb/             copy of rev C's dock PCB (unchanged)
 │   │   └── case/            dock housing rev D
-│   └── rev-e/               build this: rev C PCB, plate held by two sunk M2.5 screws at opposite corners
+│   ├── rev-e/               rev C PCB, plate held by two sunk M2.5 screws at opposite corners
+│   │   ├── pcb/             copy of rev C's dock PCB (unchanged)
+│   │   └── case/            dock housing rev E
+│   └── rev-g/               build this: rev E + a second magnet pair at the pin end, band seat 0.08 mm lower
 │       ├── pcb/             copy of rev C's dock PCB (unchanged)
-│       └── case/            dock housing rev E (print)
-├── print-plates/x1c-rev-h/  one Bambu X1C plate with every printed part (band case rev H, dock rev E, both jigs)
+│       └── case/            dock housing rev G (print)
+├── print-plates/x1c-rev-i/  one Bambu X1C plate with every printed part (band case rev I, dock rev G, both jigs)
+├── print-plates/x1c-rev-h/  the same for band case rev H + dock rev E (superseded)
 ├── jigs/                    3D-printed soldering jigs for the spring pins (band contact carrier + dock PCB)
 ├── reviews/                 design reviews (latest: 2026-11-08, two advisors per board)
 ├── strap/                   strap sewing patterns + printable TPU strap (tpu-rev-a)
 └── tools/                   printcheck.py (printability check for the printed parts)
 ```
 
-## What to order and print (band case rev H, dock rev E)
+## What to order and print (band case rev I, dock rev G)
 
 | What | Where | How |
 | --- | --- | --- |
@@ -73,11 +82,12 @@ hardware/
 | Contact carrier PCB | [`band/rev-c/contact-carrier/fab/`](band/rev-c/contact-carrier/fab) | bare PCB, panel of 6, 1.6 mm |
 | Dock PCB, assembled | [`dock/rev-c/pcb/fab/dock-pcb-rev-c-fab.zip`](dock/rev-c/pcb/fab) | JLCPCB, top side (BOM + CPL inside the zip) |
 | Spring pins, magnets, feet, glue | [`band/rev-a/contact-carrier/BUY-LIST.md`](band/rev-a/contact-carrier/BUY-LIST.md) | Mouser, Indigo |
-| Band shell, wrist cover, latch bar | [`band/rev-h/case/`](band/rev-h/case) | build this: rev G's latch-bar case with wider pin windows. PETG; shell top face down, cover wrist face down (glue the Ø4 x 1.5 mm magnets in after printing), latch bar standing on its end; M2.5 x 5 socket cap screw into an M2.5 x 4 heat-set insert |
+| Band shell, wrist cover, latch bar | [`band/rev-i/case/`](band/rev-i/case) | build this: rev H 0.5 mm taller, with a second magnet pair at the pin end; band pins Mill-Max **0906-3**-15-20-75-14-11-0. PETG; shell top face down, cover wrist face down (glue the four Ø4 x 1.5 mm magnets in after printing), latch bar standing on its end; M2.5 x 5 socket cap screw into an M2.5 x 4 heat-set insert |
 | Band case, one-piece cover | [`band/rev-f/case/`](band/rev-f/case) | alternative: the hook lip is part of the cover (rev E pin windows) |
-| Dev shell (bring-up) | [`band/rev-h/case/nudgeband-case-rev-h-dev-shell.stl`](band/rev-h/case) | PETG in a bright colour, top face down: open roof for probing on the dock |
-| Dock top plate and tray | [`dock/rev-e/case/`](dock/rev-e/case) (`-top.stl`, `-tray.stl`) | PETG, flat faces down, no supports; 2 x M2.5 x 6 hex socket cap screws + 2 x M2.5 x 4 heat-set inserts |
-| Everything on one plate | [`print-plates/x1c-rev-h/`](print-plates/x1c-rev-h) | Bambu X1C, PETG, 0.08 mm layers: band case rev H + 3 latch bars, dock rev E, both jigs |
+| Dev shell (bring-up) | [`band/rev-i/case/nudgeband-case-rev-i-dev-shell.stl`](band/rev-i/case) | PETG in a bright colour, top face down: open roof for probing on the dock |
+| Dock top plate and tray | [`dock/rev-g/case/`](dock/rev-g/case) (`-top.stl`, `-tray.stl`) | PETG, flat faces down, no supports, 0.08 mm layers; 4 x Ø4 x 1.5 magnets; 2 x M2.5 x 6 hex socket cap screws + 2 x M2.5 x 4 heat-set inserts |
+| Everything on one plate | [`print-plates/x1c-rev-i/`](print-plates/x1c-rev-i) | Bambu X1C, PETG, 0.08 mm layers: band case rev I + 3 latch bars, dock rev G, both jigs |
+| Hole gauge | [`jigs/hole-gauge/`](jigs/hole-gauge) | 1.2 mm test plate of labelled holes, to size the jig holes for your printer |
 | Pin soldering jigs | [`jigs/`](jigs) | PETG, seat face up, 0.08 or 0.16 mm layers; one for the carrier panel, one for the dock PCB |
 | Strap | [`strap/`](strap) | sewing pattern PDFs; TPU printed strap STLs in `strap/tpu-rev-a` |
 

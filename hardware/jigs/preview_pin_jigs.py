@@ -102,8 +102,9 @@ def main(out):
     ax.set_title(f"Section through one carrier (x {x}): carrier face down on the flanges, tails up for the iron", fontsize=8)
     ax = fig.add_subplot(2, 2, 4)
     sec(ax, [(band, JIG_C), (bp, PIN_C), (carrier, PCB_C)], Plane.XZ.offset(-J.BAND_PIN_Y[1]), 0, (x - 4, x + 4), (-7.5, 2.5))
-    ax.set_title(f"Across one pin (y {J.BAND_PIN_Y[1]}): flange seat 0.32 deep, body bore Ø{J.BODY_BORE}, plunger bore "
-                 f"Ø{J.PLUNGER_BORE}", fontsize=8)
+    f = J.BAND_FIT
+    ax.set_title(f"Across one pin (y {J.BAND_PIN_Y[1]}): seat Ø{f['seat']} x {f['seat_depth']}, body Ø{f['body']}, "
+                 f"plunger Ø{f['plunger']} blind: the plunger tip stands on the floor", fontsize=8)
     fig.tight_layout(); fig.savefig(out / "nudgeband-band-carrier-pin-jig-preview.png"); plt.close(fig)
 
     # ---- dock
