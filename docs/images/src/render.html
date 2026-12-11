@@ -1,0 +1,30 @@
+<!doctype html><html><body style="margin:0;background:#fff">
+<script type="importmap">{"imports":{"three":"./node_modules/three/build/three.module.js","three/addons/":"./node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {STLLoader} from 'three/addons/loaders/STLLoader.js';
+const q=new URLSearchParams(location.search); const scene_=q.get('s');
+const W=1600,H=1000;
+const r=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true}); r.setSize(W,H); r.setPixelRatio(1);
+r.setClearColor(0xf3f4f6); document.body.appendChild(r.domElement);
+const sc=new THREE.Scene();
+sc.add(new THREE.HemisphereLight(0xffffff,0x8090a0,1.6));
+const d=new THREE.DirectionalLight(0xffffff,2.2); d.position.set(60,-120,160); sc.add(d);
+const d2=new THREE.DirectionalLight(0xffffff,0.6); d2.position.set(-100,80,60); sc.add(d2);
+const B='stl/nudgeband-case-rev-i-', D='stl/nudgeband-dock-rev-g-';
+const band=[[B+'cover.stl',0x34495e,0],[B+'shell.stl',0xeeeeea,0],[B+'latch-bar.stl',0xeeeeea,0]];
+const sets={band:band, dock:[[D+'tray.stl',0x2d333b,0],[D+'top.stl',0xeeeeea,0],...band.map(b=>[b[0],b[1],1])],
+ dockempty:[[D+'tray.stl',0x2d333b,0],[D+'top.stl',0xeeeeea,0]]};
+const L=new STLLoader(); const g=new THREE.Group(); sc.add(g);
+const lift = q.get('lift')?parseFloat(q.get('lift')):0;
+for(const [f,c,isBand] of sets[scene_]){
+  const geo=await L.loadAsync(f); geo.computeVertexNormals();
+  const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:c,roughness:0.6,metalness:0.0,flatShading:false}));
+  if(isBand) m.position.z=lift; g.add(m);
+}
+const box=new THREE.Box3().setFromObject(g); const c=box.getCenter(new THREE.Vector3()); const sz=box.getSize(new THREE.Vector3()).length();
+const cam=new THREE.PerspectiveCamera(22,W/H,1,2000); cam.up.set(0,0,1);
+const az=parseFloat(q.get('az')||'-55')*Math.PI/180, el=parseFloat(q.get('el')||'32')*Math.PI/180, dist=sz*2.3;
+cam.position.set(c.x+dist*Math.cos(el)*Math.sin(az), c.y-dist*Math.cos(el)*Math.cos(az), c.z+dist*Math.sin(el)); cam.lookAt(c);
+r.render(sc,cam); window.done=true;
+</script></body></html>
