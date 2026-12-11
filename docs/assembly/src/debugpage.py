@@ -20,7 +20,7 @@ def body(img_src):
 <p>The dock touches four gold pads on the wrist side: <b>1 SWDCLK, 2 SWDIO, 3 GND, 4 VIN</b>. The dock's spring pins
 <b>P1 to P4</b> sit right under pads 1 to 4. The band has no firmware until you flash it, so its LED stays dark at
 first; that is normal.</p>
-<p>Fit the <b>dev shell</b> (open roof, <code>hardware/band/rev-e/case</code>) instead of the real shell, set the band in a
+<p>Fit the <b>dev shell</b> (open roof, <code>hardware/band/rev-h/case</code>) instead of the real shell, set the band in a
 powered dock and measure in this order. Black probe on <b>TP707 (GND)</b>.</p>
 <table class="dbgt"><tr><th></th><th>Measure</th><th>Expect</th><th>If not</th></tr>{rows}</table>
 <div class="box tip"><span class="ic">i</span><div><b>Off the dock</b> the charger can sit in ship mode with everything off.
@@ -45,5 +45,5 @@ if __name__ == "__main__":
     page = f"""<section class="page" style="--sec:#e63946">
 <div class="secbar"><span class="secl">F</span><span class="secn">Finish</span></div>
 {body(img)}
-<div class="foot"><span>NudgeBand · band rev C board · case rev E · dock rev D</span><span class="pn">{pn}</span></div></section>"""
+<div class="foot"><span>NudgeBand · band rev C board · case rev H · dock rev E</span><span class="pn">{pn}</span></div></section>"""
     open(out, "w").write(f'<!doctype html><html><head><meta charset="utf-8"><style>{css}</style></head><body>{page}</body></html>')

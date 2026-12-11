@@ -2,8 +2,8 @@
 
 Everything is grouped by **what it is** (band or dock), then **revision**, then **PCB or printed case**:
 every revision folder carries its own `pcb/` and its own `case/` (the models to print).
-Build **rev D**: the rev C boards (rev B plus the 2026-11-08 review fixes; every part assembled by JLCPCB) with
-printed parts that close with a hook latch instead of printed alignment pins. Rev A to rev C are kept unchanged
+Build the rev C boards (rev B plus the 2026-11-08 review fixes; every part assembled by JLCPCB) with **band case
+rev H** and **dock rev E**: both close with a hook latch and M2.5 socket cap screws (no printed alignment pins). Rev A to rev C are kept unchanged
 for reference: a new revision always gets its own folder.
 
 ```
@@ -25,10 +25,22 @@ hardware/
 │   │   ├── pcb/             copy of rev C's board (unchanged)
 │   │   ├── case/            shell + wrist cover rev D
 │   │   └── contact-carrier/ same carrier as rev A to C
-│   ├── rev-e/               build this (case not printed yet): rev D case for the 17.25 x 10 x 5.05 cell, Ø4 magnets
+│   ├── rev-e/               rev D case for the 17.25 x 10 x 5.05 cell, Ø4 magnets (printed: hook lip snapped)
 │   │   ├── pcb/             copy of rev C's board (unchanged)
 │   │   ├── case/            shell + wrist cover rev E, plus an open dev shell for probing on the dock
 │   │   └── contact-carrier/ same carrier, sits 0.2 mm higher in the rev E cover
+│   ├── rev-f/               build this: rev E with a much stronger hook lip and an M2.5 socket cap screw
+│   │   ├── pcb/             copy of rev C's board (unchanged)
+│   │   ├── case/            shell + wrist cover + dev shell rev F
+│   │   └── contact-carrier/ same carrier as rev E (unchanged)
+│   ├── rev-g/               alternative to rev F: the hook is a separate latch bar printed on its side
+│   │   ├── pcb/             copy of rev C's board (unchanged)
+│   │   ├── case/            shell + wrist cover + latch bar + dev shell rev G
+│   │   └── contact-carrier/ same carrier as rev E (unchanged)
+│   ├── rev-h/               rev G with wider pin windows in the wrist cover (PCB and carrier unchanged)
+│   │   ├── pcb/             copy of rev C's board (unchanged)
+│   │   ├── case/            shell + wrist cover + latch bar + dev shell rev H
+│   │   └── contact-carrier/ same carrier as rev E (unchanged)
 │   └── archive/flex-rev-a/  early flex-PCB design (not built)
 ├── dock/                    the charging / programming dock
 │   ├── rev-a/
@@ -40,15 +52,20 @@ hardware/
 │   ├── rev-c/               rev B + 2026-11-08 review fixes
 │   │   ├── pcb/             dock PCB with pin ESD, decoupling, no vias under paste (dock-pcb-rev-c.kicad_pro)
 │   │   └── case/            dock housing rev C (plate held by two printed pins)
-│   └── rev-d/               build this: rev C PCB, housing with a hook lip + snap clip
+│   ├── rev-d/               rev C PCB, housing with a hook lip + snap clip (printed loose)
+│   │   ├── pcb/             copy of rev C's dock PCB (unchanged)
+│   │   └── case/            dock housing rev D
+│   └── rev-e/               build this: rev C PCB, plate held by two sunk M2.5 screws at opposite corners
 │       ├── pcb/             copy of rev C's dock PCB (unchanged)
-│       └── case/            dock housing rev D (print)
+│       └── case/            dock housing rev E (print)
+├── print-plates/x1c-rev-h/  one Bambu X1C plate with every printed part (band case rev H, dock rev E, both jigs)
+├── jigs/                    3D-printed soldering jigs for the spring pins (band contact carrier + dock PCB)
 ├── reviews/                 design reviews (latest: 2026-11-08, two advisors per board)
 ├── strap/                   strap sewing patterns + printable TPU strap (tpu-rev-a)
 └── tools/                   printcheck.py (printability check for the printed parts)
 ```
 
-## What to order and print (rev D)
+## What to order and print (band case rev H, dock rev E)
 
 | What | Where | How |
 | --- | --- | --- |
@@ -56,10 +73,12 @@ hardware/
 | Contact carrier PCB | [`band/rev-c/contact-carrier/fab/`](band/rev-c/contact-carrier/fab) | bare PCB, panel of 6, 1.6 mm |
 | Dock PCB, assembled | [`dock/rev-c/pcb/fab/dock-pcb-rev-c-fab.zip`](dock/rev-c/pcb/fab) | JLCPCB, top side (BOM + CPL inside the zip) |
 | Spring pins, magnets, feet, glue | [`band/rev-a/contact-carrier/BUY-LIST.md`](band/rev-a/contact-carrier/BUY-LIST.md) | Mouser, Indigo |
-| Band shell | [`band/rev-e/case/wakeband-case-rev-e-shell.stl`](band/rev-e/case) | PETG, top face down, no supports |
-| Wrist cover | [`band/rev-e/case/wakeband-case-rev-e-cover.stl`](band/rev-e/case) | PETG, wrist face down; glue the Ø4 x 1.5 mm magnets in after printing (no pause) |
-| Dev shell (bring-up) | [`band/rev-e/case/wakeband-case-rev-e-dev-shell.stl`](band/rev-e/case) | PETG in a bright colour, top face down: open roof for probing on the dock |
-| Dock top plate and tray | [`dock/rev-d/case/`](dock/rev-d/case) (`-top.stl`, `-tray.stl`) | PETG, flat faces down, no supports; no screws |
+| Band shell, wrist cover, latch bar | [`band/rev-h/case/`](band/rev-h/case) | build this: rev G's latch-bar case with wider pin windows. PETG; shell top face down, cover wrist face down (glue the Ø4 x 1.5 mm magnets in after printing), latch bar standing on its end; M2.5 x 5 socket cap screw into an M2.5 x 4 heat-set insert |
+| Band case, one-piece cover | [`band/rev-f/case/`](band/rev-f/case) | alternative: the hook lip is part of the cover (rev E pin windows) |
+| Dev shell (bring-up) | [`band/rev-h/case/nudgeband-case-rev-h-dev-shell.stl`](band/rev-h/case) | PETG in a bright colour, top face down: open roof for probing on the dock |
+| Dock top plate and tray | [`dock/rev-e/case/`](dock/rev-e/case) (`-top.stl`, `-tray.stl`) | PETG, flat faces down, no supports; 2 x M2.5 x 6 hex socket cap screws + 2 x M2.5 x 4 heat-set inserts |
+| Everything on one plate | [`print-plates/x1c-rev-h/`](print-plates/x1c-rev-h) | Bambu X1C, PETG, 0.08 mm layers: band case rev H + 3 latch bars, dock rev E, both jigs |
+| Pin soldering jigs | [`jigs/`](jigs) | PETG, seat face up, 0.08 or 0.16 mm layers; one for the carrier panel, one for the dock PCB |
 | Strap | [`strap/`](strap) | sewing pattern PDFs; TPU printed strap STLs in `strap/tpu-rev-a` |
 
 Each folder's README has the details: firmware notes and antenna tuning (band PCB), assembly (case),
