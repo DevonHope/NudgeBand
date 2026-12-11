@@ -11,6 +11,7 @@ import io.github.devonhope.nudgeband.protocol.LogAssembler
 import io.github.devonhope.nudgeband.protocol.MockBand
 import io.github.devonhope.nudgeband.protocol.MotionSample
 import io.github.devonhope.nudgeband.protocol.NightConfig
+import io.github.devonhope.nudgeband.protocol.OneOffAlarm
 import io.github.devonhope.nudgeband.protocol.NudgeUuids
 import io.github.devonhope.nudgeband.protocol.SleepLog
 import io.github.devonhope.nudgeband.protocol.TimeSync
@@ -49,6 +50,8 @@ class SimulatedBandConnection : BandConnection {
     override val alarm: StateFlow<AlarmConfig?> = _alarm
     private val _night = MutableStateFlow<NightConfig?>(null)
     override val night: StateFlow<NightConfig?> = _night
+    private val _oneOff = MutableStateFlow<OneOffAlarm?>(null)
+    override val oneOff: StateFlow<OneOffAlarm?> = _oneOff
     private val _bandName = MutableStateFlow<String?>(null)
     override val bandName: StateFlow<String?> = _bandName
 
@@ -120,6 +123,7 @@ class SimulatedBandConnection : BandConnection {
         this.band.write(NudgeUuids.TIME, TimeSync(now / 1000, offset).encode())
         _alarm.value = AlarmConfig.decode(this.band.read(NudgeUuids.ALARM))
         _night.value = NightConfig.decode(this.band.read(NudgeUuids.NIGHT))
+        _oneOff.value = OneOffAlarm.decode(this.band.read(NudgeUuids.ONE_OFF))
         _status.value = BandStatus.decode(this.band.read(NudgeUuids.STATUS))
         _bandName.value = BandName.decode(this.band.read(NudgeUuids.NAME))
     }
@@ -131,6 +135,7 @@ class SimulatedBandConnection : BandConnection {
         _status.value = null
         _alarm.value = null
         _night.value = null
+        _oneOff.value = null
         _bandName.value = null
     }
 
@@ -148,6 +153,15 @@ class SimulatedBandConnection : BandConnection {
         val result = band.write(NudgeUuids.NIGHT, config.encode())
         if (result != MockBand.Att.OK) throw BandException("Band refused the night settings (error 0x%02x)".format(result))
         _night.value = config
+        _status.value = band.status()
+    }
+
+    override suspend fun writeOneOff(alarm: OneOffAlarm) {
+        requireConnected()
+        delay(200)
+        val result = band.write(NudgeUuids.ONE_OFF, alarm.encode())
+        if (result != MockBand.Att.OK) throw BandException("Band refused the one-off alarm (error 0x%02x)".format(result))
+        _oneOff.value = OneOffAlarm.decode(band.read(NudgeUuids.ONE_OFF))
         _status.value = band.status()
     }
 

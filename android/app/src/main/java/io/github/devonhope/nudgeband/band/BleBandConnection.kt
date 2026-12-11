@@ -23,6 +23,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.devonhope.nudgeband.protocol.AlarmConfig
 import io.github.devonhope.nudgeband.protocol.NightConfig
+import io.github.devonhope.nudgeband.protocol.OneOffAlarm
 import io.github.devonhope.nudgeband.protocol.BandName
 import io.github.devonhope.nudgeband.protocol.BandStatus
 import io.github.devonhope.nudgeband.protocol.ControlCommand
@@ -75,6 +76,8 @@ class BleBandConnection(private val context: Context, private val background: Bo
     override val alarm: StateFlow<AlarmConfig?> = _alarm
     private val _night = MutableStateFlow<NightConfig?>(null)
     override val night: StateFlow<NightConfig?> = _night
+    private val _oneOff = MutableStateFlow<OneOffAlarm?>(null)
+    override val oneOff: StateFlow<OneOffAlarm?> = _oneOff
     private val _bandName = MutableStateFlow<String?>(null)
     override val bandName: StateFlow<String?> = _bandName
     private val _motion = MutableSharedFlow<List<MotionSample>>(extraBufferCapacity = 64)
@@ -359,6 +362,8 @@ class BleBandConnection(private val context: Context, private val background: Bo
         if (hasCharacteristic(NudgeUuids.MOTION)) runCatching { enableNotify(NudgeUuids.MOTION, indicate = false, on = false) }
         // Night settings: firmware 0.10+ only.
         _night.value = if (hasCharacteristic(NudgeUuids.NIGHT)) NightConfig.decode(read(NudgeUuids.NIGHT)) else null
+        // One-off alarm: firmware 0.11+ only.
+        _oneOff.value = if (hasCharacteristic(NudgeUuids.ONE_OFF)) OneOffAlarm.decode(read(NudgeUuids.ONE_OFF)) else null
         // Name characteristic: firmware 0.7+ only.
         _bandName.value = if (hasCharacteristic(NudgeUuids.NAME)) BandName.decode(read(NudgeUuids.NAME)) else null
     }
@@ -374,6 +379,7 @@ class BleBandConnection(private val context: Context, private val background: Bo
         _status.value = null
         _alarm.value = null
         _night.value = null
+        _oneOff.value = null
         _bandName.value = null
         pendingOp?.completeExceptionally(BandException("Disconnected"))
         servicesWait?.completeExceptionally(BandException("Disconnected"))
@@ -403,6 +409,17 @@ class BleBandConnection(private val context: Context, private val background: Bo
         val back = NightConfig.decode(read(NudgeUuids.NIGHT))
         _night.value = back
         if (back != config) throw BandException("The band didn't keep the night settings. Try saving again.")
+        _status.value = BandStatus.decode(read(NudgeUuids.STATUS))
+    }
+
+    override suspend fun writeOneOff(alarm: OneOffAlarm) {
+        if (!hasCharacteristic(NudgeUuids.ONE_OFF)) throw BandException("Update the band's firmware (0.11+) for one-off alarms")
+        write(NudgeUuids.ONE_OFF, alarm.encode())
+        val back = OneOffAlarm.decode(read(NudgeUuids.ONE_OFF))
+        _oneOff.value = back
+        if (!back.sameAs(alarm) && !(back == OneOffAlarm.NONE && !alarm.set)) {
+            throw BandException("The band didn't keep the one-off alarm. Try saving again.")
+        }
         _status.value = BandStatus.decode(read(NudgeUuids.STATUS))
     }
 

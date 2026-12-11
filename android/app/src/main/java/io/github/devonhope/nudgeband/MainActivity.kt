@@ -31,6 +31,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.DialogProperties
+import io.github.devonhope.nudgeband.protocol.AlarmConfig
 import io.github.devonhope.nudgeband.protocol.BandState
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -40,6 +41,7 @@ import io.github.devonhope.nudgeband.ui.BandScreen
 import io.github.devonhope.nudgeband.ui.DebugScreen
 import io.github.devonhope.nudgeband.ui.NudgeTheme
 import io.github.devonhope.nudgeband.ui.SleepScreen
+import io.github.devonhope.nudgeband.ui.formatTime
 import io.github.devonhope.nudgeband.ui.hasBluetoothPermissions
 
 class MainActivity : ComponentActivity() {
@@ -105,6 +107,43 @@ private fun NudgeApp(vm: BandViewModel) {
         }
     }
     StopAlarmPopup(vm)
+    AlarmConflictDialog(vm)
+}
+
+/**
+ * On connect, the app had an alarm saved while disconnected that differs from the band's. Ask
+ * instead of overwriting the band (2026-12-11: a stale pending alarm re-rang the same morning).
+ */
+@Composable
+private fun AlarmConflictDialog(vm: BandViewModel) {
+    val conflict by vm.alarmConflict.collectAsStateWithLifecycle()
+    val c = conflict ?: return
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+        title = { Text("Which alarm should the band use?") },
+        text = {
+            Text(
+                "The band has ${alarmLabel(c.band)}.\n\nThis phone has an alarm you saved while the band " +
+                    "was away, not sent yet: ${alarmLabel(c.app)}.",
+            )
+        },
+        confirmButton = { Button(onClick = { vm.resolveAlarmConflict(useApp = false) }) { Text("Keep the band's") } },
+        dismissButton = { TextButton(onClick = { vm.resolveAlarmConflict(useApp = true) }) { Text("Send this phone's") } },
+    )
+}
+
+private val dayLetters = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+private fun alarmLabel(a: AlarmConfig): String {
+    if (!a.enabled) return "the alarm off"
+    val days = when (a.days) {
+        0, 0x7F -> "every day"
+        0x1F -> "weekdays"
+        0x60 -> "weekends"
+        else -> dayLetters.filterIndexed { i, _ -> a.days and (1 shl i) != 0 }.joinToString(", ")
+    }
+    return "${formatTime(a.hour, a.minute)}, $days"
 }
 
 /**

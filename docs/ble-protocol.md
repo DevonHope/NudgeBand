@@ -87,6 +87,7 @@ NudgeBand UUIDs share the base `a56eXXXX-a414-4c37-89d9-4dcc3036748e`:
 | Name | `0x0007` | read, write (encrypted) | 1 to 20 (fw 0.7+) |
 | Motion (debug) | `0x0008` | notify | 7, 13 or 19 (fw 0.9+) |
 | Night settings | `0x0009` | read, write (encrypted) | 8 (fw 0.10+) |
+| One-off alarm | `0x000A` | read, write (encrypted) | 8 (fw 0.11+) |
 
 The app asks for an ATT MTU of 247. Everything must still work at the default MTU of 23.
 
@@ -120,9 +121,17 @@ The app writes this on every connection. The band sets `time_set` in Status once
 The band rejects a write with out-of-range values (ATT error `0x13`, value not allowed).
 
 The band keeps the alarm in flash (fw 0.7+), and the app keeps its own copy. On every connect the
-app syncs them: **the band's alarm wins**, except when the user saved a new alarm in the app that
-hasn't reached the band yet (saved while disconnected, or the write failed), or when Status bit 5
-is clear (the band has only its default, e.g. after an erase): then the app writes its copy.
+app syncs them: **the band's alarm wins**. When Status bit 5 is clear (the band has only its
+default, e.g. after an erase) the app writes its copy. When the user saved a different alarm in the
+app that hasn't reached the band yet (saved while disconnected, or the write failed), the app
+**asks** which one to keep instead of overwriting the band (app 0.11; before, it sent its copy, and
+on 2026-12-11 a stale 07:45 replaced the band's alarm and rang after the wearer was up).
+
+**No second alarm the same day (fw 0.11+).** Once an alarm has woken the wearer (or was dismissed
+in its window), the regular alarm doesn't ring again that local day, whatever is written to the
+band, and the band keeps that in flash (settings key `nb/done`) so a reset doesn't undo it. To be
+woken again later the same day, set a one-off alarm. When the user moves the regular alarm to later
+today in the app after a wake, the app sets that one-off itself.
 
 Dismiss: the `DISMISS` command from the app always works. While the alarm is in its window or
 ringing (Status state 2, 3 or 4, or by the saved alarm's schedule before the band has connected),
@@ -133,6 +142,37 @@ Any dismiss of a ringing alarm or open window ends with two short buzzes (about 
 wearer feels that it is off (fw 0.10+). Dismissing on the band itself is TBD
 (tap in the pauses between buzzes, or sustained movement): double-tap detection needs a 400 Hz+
 sample rate, the band samples at 12.5 Hz, and the motor's shaking looks like taps.
+
+### One-off alarm (`0x000A`, fw 0.11+)
+
+One alarm on a set local date, e.g. 05:15 for an early train. It **replaces the regular alarm on
+that date**: the regular alarm doesn't ring that day, before or after it, and the regular schedule
+carries on the next day. It rings even if the regular alarm is off. Window length, vibration, ramp,
+buzz and repeats come from the regular Alarm config.
+
+| Offset | Type | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | u8 | version | 1 |
+| 1 | u8 | flags | bit 0 set, bit 1 smart wake (0 = exact time), bit 2 done (set by the band only) |
+| 2 | u16 | year | local date, 2024 to 2099 |
+| 4 | u8 | month | 1 to 12 |
+| 5 | u8 | day | 1 to 31, valid for the month |
+| 6 | u8 | hour | local time, 0 to 23 |
+| 7 | u8 | minute | 0 to 59 |
+
+- Write flags 0 to cancel (the date fields are then ignored). A write with bit 2, unknown bits,
+  or a bad date is refused (ATT `0x13`). Every write clears "done": it is a new alarm.
+- The band sets **done** when the one-off wakes the wearer or is dismissed in its window. It keeps
+  the one-off (with done) until its date is over, so the regular alarm stays skipped that day, then
+  forgets it. Kept in flash (settings key `nb/oneoff`).
+- A one-off whose time has already passed (band was off) never rings, but still skips that day's
+  regular alarm.
+- Status "next alarm UTC" shows whichever comes first. The night before a one-off is tracked like
+  any other night (Night settings apply, counted back from the one-off time).
+- One-off set while the band is done for today (state 6) and for later the same day: the band
+  saves the morning's night at once and arms it, instead of waiting for the 1 h reset.
+- On connect the band's one-off wins, except one the user set or cancelled in the app since the
+  last sync: a cancel is sent, and a new one-off is sent only while its time is still ahead.
 
 ### Night settings (`0x0009`, fw 0.10+)
 
@@ -157,6 +197,8 @@ night goes into the sleep log and into smart wake's threshold (the median of the
   00:30 is after midnight.
 - Epochs while the band is on the dock, or while the motor ran (test buzz or alarm), are logged as
   `0xFFFF` (no data) and left out of smart wake. The motor shakes the sensor like a moving arm.
+- After a night is saved, the next one never starts within **2 hours** (fw 0.11+; 2026-12-11 a
+  night started right after the morning save), unless the wake window opens sooner.
 - The night ends **1 hour after the alarm time**: then the band saves it and arms the next alarm.
   Dismissing (while buzzing, or early inside the wake window, which skips that alarm) only stops
   the alarm: Status goes to state 6 "alarm done" and the log keeps running until that reset.
@@ -253,7 +295,7 @@ N fits the MTU: N = (MTU - 3 - 9) / 2, so 5 at the default MTU of 23 and 117 at 
 | 0 | u8 | type = 2 |
 | 1 | u16 | sequence |
 | 3 | u32 | UTC |
-| 7 | u8 | event: 1 window started, 2 woke in light sleep, 3 woke at window end, 4 dismissed, 5 docked, 6 undocked, 7 exact alarm, 8 night started (fw 0.10+; argument 1 at the set time, 2 after undocking, 3 automatic) |
+| 7 | u8 | event: 1 window started, 2 woke in light sleep, 3 woke at window end, 4 dismissed, 5 docked, 6 undocked, 7 exact alarm, 8 night started (fw 0.10+; argument 1 at the set time, 2 after undocking, 3 automatic), 9 alarm changed (fw 0.11+; argument 1 regular alarm changed, 2 one-off set or changed, 3 one-off cancelled; logged only while a night is being tracked) |
 | 8 | u8 | argument (event specific, 0 if unused) |
 
 **END (`0x03`)**
@@ -354,3 +396,7 @@ All numbers are first guesses and will be tuned from real nights.
   after undocking). Status state 5 "waiting for night", flag bits 6 and 7. `LOG_READ` and
   `LOG_CLEAR` implemented (7 nights in flash), event 8 "night started". Docked epochs are 0xFFFF
   and skipped by smart wake. The night no longer restarts on every alarm or clock write.
+- fw 0.11 (2026-12-11): One-off alarm characteristic `0x000A` (a dated alarm that replaces that
+  day's regular alarm). After a completed wake the regular alarm doesn't ring again that day (kept
+  in flash). Log event 9 "alarm changed". No new night within 2 h of saving one. App asks before
+  replacing the band's alarm with one saved while disconnected.
