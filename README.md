@@ -2,125 +2,175 @@
 
 **A small, open-source wristband that wakes you up gently.**
 
-Set a wake-up time, and NudgeBand watches how you move in your sleep. During the 30 minutes before
-your alarm, it waits for a moment of light sleep and wakes you with a soft vibration on your wrist,
-with no sound and no phone needed. If you never reach light sleep, it still wakes you at your set time.
+Set a wake-up time in the app. NudgeBand tracks how you move while you sleep, and in the 30 minutes
+before your alarm it waits for a moment of light sleep, then wakes you with a soft vibration on your
+wrist. There's no sound, so nobody else gets woken up. If you never reach light sleep, it still wakes
+you at the time you set.
 
-Everything is open: the circuit boards, the 3D-printed case, the charging dock and the strap pattern.
-You can build one yourself.
+Everything is open: the circuit boards, the 3D-printed case, the charging dock, the strap, the band
+firmware and the Android app. You can build one yourself.
 
-> **Status (November 2026):** prototype boards received. The dock is up and running its programmer
-> firmware; the band board has not been powered up with firmware yet. See [Current status](#current-status)
-> and the [assembly guide](docs/assembly/nudgeband-assembly-guide-rev-e.pdf).
+<p align="center">
+  <img src="hardware/band/rev-a/case/wakeband-case-rev-a-preview-iso.png" width="32%" alt="Band board inside its case (render)">
+  <img src="hardware/dock/rev-c/case/wakeband-dock-rev-c-preview-iso.png" width="32%" alt="Band sitting on the charging dock (render)">
+  <img src="hardware/strap/tpu-rev-d/preview-clasp-ends.png" width="26%" alt="Printed TPU strap ends (render)">
+</p>
+<p align="center"><sub>Design renders (earlier case revisions): the band, the band on its dock, and the printed TPU strap.</sub></p>
+
+> **Status (11 December 2026): working prototype, worn overnight.** The band runs its own firmware,
+> pairs with the Android app, logs whole nights and wakes the wearer with a smart alarm. We're now
+> tuning the wake rule from real nights and fixing the last firmware bugs.
+> [Full status below](#current-status).
 
 ---
 
+## Contents
+
+- [How it works](#how-it-works)
+- [What's inside](#whats-inside)
+- [Current status](#current-status)
+- [What's been tested on real hardware](#whats-been-tested-on-real-hardware)
+- [Known issues](#known-issues)
+- [Get the app and firmware](#get-the-app-and-firmware)
+- [Build one](#build-one)
+- [Repository layout](#repository-layout)
+- [License](#license)
+
 ## How it works
 
-1. **You wear it to bed.** A low-power motion sensor (accelerometer) measures how much you move.
-2. **It estimates your sleep stage.** Less movement usually means deeper sleep, and small movements
-   usually mean light sleep.
-3. **It picks the best moment.** In the 30-minute window before your alarm, it waits for light sleep,
-   because waking from light sleep feels easier than waking from deep sleep.
-4. **It nudges you awake.** A tiny vibration motor ramps up gently instead of buzzing suddenly.
-5. **You put it on the dock.** The dock charges the band and is also used to load new firmware.
+1. **Wear it to bed.** A low-power motion sensor measures how much you move every 30 seconds.
+2. **It follows your night.** Long still stretches usually mean deeper sleep, and short bursts of
+   movement usually mean light sleep.
+3. **It picks the moment.** In the 30-minute window before your alarm, it waits for a few minutes of
+   steady light-sleep movement, because waking from light sleep feels easier.
+4. **It nudges you awake.** The motor ramps up gently instead of buzzing all at once. Stop it from the
+   phone, and it confirms with two short buzzes. If you don't stop it, it repeats a few times.
+5. **Your phone collects the night.** About an hour after the alarm, the band saves the night and the
+   app downloads it in the background, so you can see how you slept.
+6. **Put it on the dock.** The dock charges the band and also loads new firmware onto it.
 
-The band has no screen and no USB port. It is sealed except for four small gold contacts on the
-underside that touch spring pins in the dock.
+The band has no screen and no USB port. It's sealed except for four small gold contacts on the
+underside, which touch spring pins in the dock.
 
-## What's in it
+## What's inside
 
 | Part | What it does |
 | --- | --- |
-| Nordic nRF54L10 | The main chip, with Bluetooth Low Energy built in |
-| Motion sensor (accelerometer) | Tracks movement through the night |
-| DRV2605L + 8 mm vibration motor | Gentle, ramped vibration |
+| Nordic nRF54L10 | Main chip, with Bluetooth Low Energy built in |
+| LIS2DW12 motion sensor | Tracks movement through the night |
+| DRV2605L + 8 mm coin motor | Gentle, ramped vibration |
 | TI BQ25125 | Charges the battery |
-| 60 mAh LiPo battery | Expected to last about a month per charge (estimate, not yet measured) |
+| 60 mAh LiPo cell | Battery life still being measured |
 | RGB LED | Shows status through a thin window in the case, with no hole |
 
-- **Board:** 33 x 15 mm, 4-layer, assembled by JLCPCB
-- **Case:** about 45 x 19 x 10 mm, 3D-printed in PETG. The cover hooks in at one end and is held by one M2 screw at the other
-- **Dock:** USB-C, magnets to hold the band in place, and a built-in programmer (RP2040 running Raspberry Pi's `debugprobe`)
-- **Strap:** 16 mm wide. Either 3D-print a TPU strap (no sewing) or sew one from a free pattern (Velcro, or elastic with a buckle)
+| | |
+| --- | --- |
+| **Band board** | 33 x 15 mm, 4 layers, fully assembled by JLCPCB |
+| **Band case** | About 45 x 19 x 10 mm, printed in PETG. The cover hooks in at one end and is held by one screw at the other |
+| **Dock** | USB-C, magnets to hold the band in place, and a built-in programmer (RP2040 running Raspberry Pi's [debugprobe](https://github.com/raspberrypi/debugprobe)) |
+| **Strap** | 16 mm wide. Print one in TPU (no sewing), or sew one from the free patterns |
+| **App** | Android, no Google services needed, talks to the band over Bluetooth |
 
 ## Current status
 
-*Last updated: 26 November 2026*
+*Last updated: 11 December 2026*
 
-| Area | Status |
-| --- | --- |
-| Hardware design | ✅ **Build rev D.** Band and dock boards are **rev C** (reviewed, DRC/ERC clean); rev D adds new printed parts only |
-| PCBs | ✅ **Received** from JLCPCB (band rev C, dock rev C, contact carrier) |
-| Dock | ✅ **Brought up.** Passed all 6 checks of the [LED self-test](firmware/dock-selftest/README.md) (flash ID, flash write, 12 MHz crystal, SWDIO loopback, 1.8 V level shifter, SWCLK pull-down) and now runs Raspberry Pi's [debugprobe](https://github.com/raspberrypi/debugprobe) firmware. Firmware testing on the dock has gone well so far |
-| Band | ⏳ **Next.** Not yet assembled or flashed, so the dock has not been tested with a band yet |
-| Case and dock housing | ✅ **Rev D designed.** The band cover and the dock top now hook in at one end and swing down onto a single M2 screw, instead of relying on printed alignment pins that wear out. Not yet test-printed |
-| Strap | ✅ Printable **TPU strap** in four sizes (S to XL, no sewing; [`tpu-rev-b`](hardware/strap/tpu-rev-b) recommended) plus two **sewn strap** patterns |
-| Assembly guide | ✅ **20-page colour guide** for band rev C / case rev D / dock rev D (see [below](#assembly-guide)) |
-| Band firmware | 🛠️ **Started.** Plan in [`firmware/TODO.md`](firmware/TODO.md); smart-wake logic written and unit-tested, drivers drafted, builds in CI, not yet run on a band |
-| Android app | 🧪 **First version** in [`android/`](android/). Works with a simulated band; Bluetooth spec in [`docs/ble-protocol.md`](docs/ble-protocol.md) |
-| Phone-only alarm | 🧪 Until the band works, a fork of the open-source Somn sleep app ([DevonHope/somn](https://github.com/DevonHope/somn)) does smart wake with the phone's own motion sensor. It is also where the band's Bluetooth link will be tried first |
-| Security | ✅ Every pull request is checked for leaked secrets, personal details, unsafe workflows, vulnerable dependencies and code issues (CodeQL). See [`SECURITY.md`](SECURITY.md) |
+| Area | Status | Notes |
+| --- | --- | --- |
+| Band board (rev C) | ✅ Working | Built and running. The chip, motion sensor, motor driver, charger and LED all respond |
+| Dock board (rev C) | ✅ Working | Passes all 6 checks of the [LED self-test](firmware/dock-selftest/README.md) and runs debugprobe. Flashes the band and shows its logs |
+| Band firmware | 🧪 Beta, worn nightly | **v0.9** released. **v0.10** (night start setting, 7 saved nights, background night download, stricter wake rule) is on the test band, under review in [#36](../../pull/36) and [#37](../../pull/37) |
+| Android app | 🧪 Beta | **v0.9.0-beta.1** released and in daily use. Updates itself from this repo's releases |
+| Smart wake | 🧪 Tuning | Wakes in the window on real nights. The first real night showed the rule was too eager, so v0.10 now needs about 3 minutes of steady movement |
+| Sleep history | 🧪 In test | Nights are saved on the band and downloaded automatically. A "Your sleep" summary builds up from past nights |
+| Charging on the dock | ⚠️ Works, with a fix pending | Charges when the band is pressed onto the dock. At rest, two of the contacts don't quite touch (see [Known issues](#known-issues)) |
+| Band case | 🛠️ Rev E on `main` | Fits the measured battery. Revs F to I (stronger latch, M2.5 screws, wider pin windows, extra magnets) are in [#29](../../pull/29) |
+| Dock housing | 🛠️ Rev D on `main` | Revs E and G (screwed lid, extra magnets) are in [#29](../../pull/29). A slanted watch-stand dock is being designed |
+| Straps | ✅ Usable | The TPU rev D strap with taller grip teeth works best so far. A sewn stretch wrap that holds the band in a pocket is in [#38](../../pull/38), not yet tried |
+| Assembly guide | ✅ Ready | [21-page colour guide](docs/assembly/nudgeband-assembly-guide-rev-e.pdf); a rev H update is in [#29](../../pull/29) |
+| Security | ✅ On every PR | Checks for leaked secrets, personal details, unsafe workflows, vulnerable dependencies, and CodeQL. See [`SECURITY.md`](SECURITY.md) |
 
-**Up next:** assemble the first band following the guide, flash it through the dock, then bring up the
-firmware (charger setup, motion sensor, vibration) and test smart-wake on real nights. Test-print the
-rev D latches (if they are tight, the clearance can be opened up from 0.15 to 0.2 mm in the case scripts).
+## What's been tested on real hardware
 
-**Known limitations:**
-- The radio and antenna are not certified (FCC, IC or CE). Treat it as a personal project, not a product.
-- The antenna may need tuning on the first boards.
-- Battery life is a datasheet estimate until it is measured.
+All tests are on one hand-built band and dock, worn overnight by the maintainer.
 
-## Assembly guide
+**Passed**
 
-[**nudgeband-assembly-guide-rev-e.pdf**](docs/assembly/nudgeband-assembly-guide-rev-e.pdf) is a 21-page,
-picture-by-picture build guide in colour. It covers:
+- Flashing the band through the dock and reading its live logs
+- Pairing with the phone, and reconnecting by itself after the app or band restarts
+- Pairing, the alarm, the night settings and the band's name all survive a restart and a firmware update
+- The alarm fires on time, and the in-app **Stop alarm** popup ends it (from any tab, with the band on the wrist or on the dock)
+- Stopping the alarm inside the smart-wake window, with a two-buzz confirmation
+- Motor self-check: the band uses its own motion sensor to tell whether the buzz was felt
+- Battery percentage while charging, in smooth steps instead of big jumps
+- Whole real nights logged on the band and downloaded to the phone
 
-- the parts list, what to print and the print settings
-- building the dock and loading debugprobe onto it
-- the contact carrier with its four spring pins
-- wiring the battery and motor to the band board. The pads on the back of the board are shown in
-  [`band-rev-c-back-pads.png`](docs/assembly/band-rev-c-back-pads.png): battery + to TP201 and – to TP202,
-  motor to TP501 and TP502 (either way round)
-- getting the magnets the right way round in the cover and the dock
-- closing the band: tuck the hooked end of the cover in first, swing it down, fit the screw
-- fitting the strap and the first charge
+**Still to test**
 
-All the pictures are generated from the KiCad boards and the case models, so the guide can be rebuilt
-after a design change. See [`docs/assembly/README.md`](docs/assembly/README.md).
+- Background night download with no app open (v0.10)
+- The stricter wake rule on a full real night (v0.10)
+- Test buzzes being left out of the movement data, and the extra per-epoch detail with temperature
+- **Move to stop** (stop the alarm by getting up and moving around)
+- Battery life over a full charge
+
+## Known issues
+
+- **Dock contact is marginal.** The band often needs a light press to make good contact on the dock.
+  At rest, the power and ground pins don't touch. A mechanical fix (an extra pair of magnets in the
+  dock and case) is in [#29](../../pull/29).
+- **Move to stop didn't trigger in its first test.** It has been reworked in [#36](../../pull/36) and needs another test.
+- **Firmware crash after re-docking.** One test hit a Bluetooth stack overflow when the alarm was
+  stopped after the band was put back on the dock. v0.10 moves the flash writes out of the Bluetooth
+  thread and raises the stack sizes; a later docked test passed, and it is still being watched.
+- **The app's sleep summary is still rough.** The restless share in "Your sleep" can disagree with the
+  night view, and time off the wrist can show as awake.
+- **Not certified.** The radio and antenna have no FCC, IC or CE approval. Treat NudgeBand as a
+  personal project, not a product.
+
+## Get the app and firmware
+
+Prebuilt files are on the [Releases page](../../releases). Each release has:
+
+- `nudgeband-app-<version>.apk`: the Android app. After the first install, it offers newer
+  versions itself.
+- `nudgeband-firmware-<version>.hex`: the band firmware, flashed through the dock.
+
+Releases are built by GitHub Actions from a tag. See [`docs/releases.md`](docs/releases.md).
+
+## Build one
+
+Follow the [assembly guide](docs/assembly/nudgeband-assembly-guide-rev-e.pdf). In short:
+
+1. **Order the boards.** Fab files for JLCPCB (with assembly) are in `hardware/band/rev-c/pcb/fab/`
+   and `hardware/dock/rev-c/pcb/fab/`, plus the small contact-carrier board.
+2. **Buy the extras.** Spring pins, magnets, battery and motor are listed in
+   [`BUY-LIST.md`](hardware/band/rev-a/contact-carrier/BUY-LIST.md).
+3. **Print the case and dock** in PETG from [`hardware/band/rev-e/case/`](hardware/band/rev-e/case/)
+   and [`hardware/dock/rev-d/case/`](hardware/dock/rev-d/case/). Print notes are in each folder's README.
+4. **Make a strap.** Print one in TPU from [`hardware/strap/`](hardware/strap/), or sew one from the patterns there.
+5. **Set up the dock.** Flash the [self-test](firmware/dock-selftest/README.md), check the LEDs, then load debugprobe.
+6. **Flash the band** through the dock (see [`firmware/README.md`](firmware/README.md)), then install the app.
+
+Design tools: KiCad for the boards, Python scripts for the case models, Zephyr for the firmware,
+Kotlin and Jetpack Compose for the app.
 
 ## Repository layout
 
 ```
 hardware/
-├── band/      the wristband: PCB, case and contact carrier for each revision (build rev D)
-├── dock/      the charging and programming dock: PCB and housing for each revision (build rev D)
-├── strap/     printable TPU straps (STL/3MF) and strap sewing patterns (PDF)
+├── band/      the wristband: PCB, case and contact carrier for each revision
+├── dock/      the charging and programming dock: PCB and housing for each revision
+├── strap/     printable TPU straps and sewing patterns
 ├── reviews/   design reviews of the boards
-└── tools/     helper scripts (e.g. printability check)
-android/       the Android companion app (and a simulated band for testing)
-firmware/      band firmware (Zephyr): plan in TODO.md, source, unit tests; dock-selftest/ for the dock
-docs/          assembly guide, roadmap, parts research, design notes and the Bluetooth protocol
+└── tools/     helper scripts (printability check)
+firmware/      band firmware (Zephyr) with host unit tests; dock-selftest/ for the dock
+android/       the Android app, plus a simulated band for testing without hardware
+docs/          assembly guide, Bluetooth protocol, releases, roadmap and design notes
 ```
 
-Older revisions (A to C) are kept for reference. Each folder has its own README with details.
-[`hardware/README.md`](hardware/README.md) lists exactly what to order and what to print.
-
-## Building one
-
-Follow the [assembly guide](#assembly-guide). In short:
-
-1. **Order the boards.** Rev D uses the rev C boards: fab files in `hardware/band/rev-c/pcb/fab/` and
-   `hardware/dock/rev-c/pcb/fab/` (JLCPCB with assembly), plus the small contact-carrier board.
-2. **Buy the extras.** Spring pins, magnets, battery and motor are listed in
-   [`BUY-LIST.md`](hardware/band/rev-a/contact-carrier/BUY-LIST.md).
-3. **Print the case and dock** in PETG from `hardware/band/rev-d/case/` and `hardware/dock/rev-d/case/`.
-   Print notes are in each folder's README.
-4. **Make the strap.** Print a TPU strap from `hardware/strap/tpu-rev-b/`, or sew one from the patterns in `hardware/strap/`.
-5. **Set up the dock.** Flash the [self-test](firmware/dock-selftest/README.md), check the LEDs, then load debugprobe.
-6. **Flash the band firmware** through the dock (see [`firmware/README.md`](firmware/README.md); not ready yet).
-
-Design tools: KiCad 10 for the PCBs, Python scripts for the case models.
+Every revision keeps its own folder, so older designs stay available for reference.
+[`hardware/README.md`](hardware/README.md) lists what to order and what to print.
+The Bluetooth contract between the band and the app is in [`docs/ble-protocol.md`](docs/ble-protocol.md).
 
 ## License
 

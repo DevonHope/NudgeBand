@@ -3,8 +3,8 @@
 Firmware for the NudgeBand wristband (band **rev C**, nRF54L10). It tracks movement through the
 night and, in the window before your alarm, buzzes gently at a moment of light sleep.
 
-> **Status:** early. Not yet run on hardware (the boards are on order). The plan and progress are in
-> [`TODO.md`](TODO.md). The Bluetooth contract with the Android app is
+> **Status:** beta. Runs on the band rev C prototype and is worn overnight (v0.9 released, v0.10 in
+> test). The plan and progress are in [`TODO.md`](TODO.md). The Bluetooth contract with the Android app is
 > [`docs/ble-protocol.md`](../docs/ble-protocol.md).
 
 ## Layout
