@@ -204,8 +204,8 @@ static void open_night_locked(uint32_t now, enum night_reason why)
 }
 
 /*
- * Clock kept through a reset (fw 0.12). Dec 2026: a restart in the night left the clock unset, so
- * the morning alarm couldn't ring. RAM marked __noinit isn't cleared by a reset (only power-on or
+ * Clock kept through a reset (fw 0.12). Before, any restart left the clock unset, so the alarm
+ * couldn't ring until the phone set the time again. RAM marked __noinit isn't cleared by a reset (only power-on or
  * brown-out loses it), and the GRTC system counter (1 MHz) may keep counting through it. The main
  * loop saves the time here every time it wakes (every 2 s at night, 30 s by day). After a reset
  * the time comes back as the saved time plus the counter's progress, or plus a few seconds if the
