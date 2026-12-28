@@ -124,7 +124,7 @@ again; the nights are already on the phone from step 1.
 ## Not done yet
 
 - A watchdog: a trial image that hangs without crashing keeps running until something restarts the
-  band (taking it on and off the dock doesn't). The dock can always reflash.
+  band. The dock can always reflash.
 - Pairing window (pair only on the dock), see Security.
 - nRF Connect SDK builds: only the upstream Zephyr build (`firmware/west.yml`, what CI uses) is set
   up for the bootloader.

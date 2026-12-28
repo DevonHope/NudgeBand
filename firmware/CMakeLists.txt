@@ -33,3 +33,8 @@ target_sources(app PRIVATE
 	src/tunelog.c
 	src/dfu_guard.c
 )
+
+# src/dfu.c uses MCUmgr's image group headers, which need MCUboot's bootutil headers.
+if(CONFIG_MCUBOOT_IMG_MANAGER)
+	target_link_libraries(app PRIVATE MCUBOOT_BOOTUTIL)
+endif()
