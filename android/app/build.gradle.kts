@@ -78,6 +78,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Band firmware over Bluetooth (MCUmgr / MCUboot), Nordic's nRF Connect Device Manager, Apache 2.0.
+    // 2.5.x is the newest built with Kotlin 2.1 (this app compiles with 2.0.21; 3.x needs 2.4).
+    implementation("no.nordicsemi.android:mcumgr-ble:2.5.0")
 
     testImplementation("junit:junit:4.13.2")
 }

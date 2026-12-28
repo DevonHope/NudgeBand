@@ -157,7 +157,7 @@ Do these on one board at a time, in order, powered from the dock.
 - [x] **4.4** (fw 0.10) Sleep log transfer: `LOG_READ` streams DATA, EVENT and END packets sized to the ATT
   MTU (5 epochs per packet at MTU 23, 117 at MTU 247); `LOG_CLEAR`.
 - [~] **4.5** Battery and Device Information services (Zephyr's BAS and DIS); feed BAS from 2.1.
-- [ ] **4.6** Updates over the air: MCUboot + MCUmgr SMP over Bluetooth. Signed images; keep the
+- [~] **4.6** Updates over the air: MCUboot + MCUmgr SMP over Bluetooth (fw 0.13, docs/firmware-updates.md). Signed images; keep the
   dock (SWD) as the recovery path.
 - [ ] **4.7** Test against the app with nRF Connect for Mobile first, then the NudgeBand app.
 

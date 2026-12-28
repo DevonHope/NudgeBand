@@ -21,6 +21,7 @@
 #include "band.h"
 #include "ble.h"
 #include "battery.h"
+#include "dfu.h"
 #include "board_io.h"
 #include "charge_led.h"
 #include "haptics.h"
@@ -658,6 +659,18 @@ void band_get_status(struct nb_status *st)
 	k_mutex_unlock(&lock);
 }
 
+void band_dfu_guard_in(struct dfu_guard_in *in)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	in->state = state;
+	in->night_open = night_open;
+	in->now_utc = band_now_utc();
+	in->window_utc = next_alarm_utc ? next_alarm_utc - window_s_locked() : 0;
+	in->docked = pmic_docked();
+	in->battery_pct = pmic_battery_pct();
+	k_mutex_unlock(&lock);
+}
+
 static void buzz_locked(void)
 {
 	(void)haptics_start(alarm_cfg.intensity, alarm_cfg.pattern, alarm_cfg.ramp_s,
@@ -1102,6 +1115,7 @@ int main(void)
 	(void)ble_init(); /* loads the alarm and night settings */
 	clock_keep_restore(boot_reset_kind);
 	ble_set_log_ready(atomic_get(&log_unread) != 0); /* loaded from flash by ble_init() */
+	dfu_init(); /* after settings are loaded: clock kept over an update restart */
 	battery_refresh();
 
 	if (err == 0) {

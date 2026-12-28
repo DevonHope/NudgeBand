@@ -6,10 +6,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "dfu_guard.h"
 #include "protocol.h"
 
 #define FW_MAJOR 0
-#define FW_MINOR 12
+#define FW_MINOR 13 /* keep firmware/VERSION in step (dfu.c checks) */
 
 /* UTC now, or 0 if the phone has not set the time since power-up. */
 uint32_t band_now_utc(void);
@@ -49,6 +50,9 @@ enum nb_cp_result band_test_alarm(uint8_t delay_s);
 
 /* Debug: the app wants live motion samples (Motion characteristic notifications on/off). */
 void band_motion_stream(bool on);
+
+/* What the Bluetooth update rules need to know (dfu_guard.h), from any thread. */
+void band_dfu_guard_in(struct dfu_guard_in *in);
 
 /* Dock or charge state changed: refresh battery + Status soon (from any thread). */
 void band_power_changed(void);

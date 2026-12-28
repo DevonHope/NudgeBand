@@ -21,5 +21,6 @@ void test_motor_check(void);
 void test_night(void);
 void test_oneoff(void);
 void test_power(void);
+void test_dfu(void);
 
 #endif

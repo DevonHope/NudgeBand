@@ -142,6 +142,37 @@ class AppUpdater(private val context: Context) {
         return c
     }
 
+    /** The project's releases (newest first), for the band firmware check. */
+    suspend fun releases(): List<ReleaseInfo> = withContext(Dispatchers.IO) { fetchReleases() }
+
+    /**
+     * Downloads a release's band firmware into memory and checks it against GitHub's SHA-256.
+     * The band checks the signature itself before it boots it.
+     */
+    suspend fun downloadFirmware(release: ReleaseInfo): ByteArray = withContext(Dispatchers.IO) {
+        val url = release.firmwareUrl ?: throw IOException("this release has no band firmware")
+        val c = open(url, "application/octet-stream")
+        val bytes = try {
+            c.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    if (out.size() > MAX_FIRMWARE_BYTES) throw IOException("file too large")
+                }
+                out.toByteArray()
+            }
+        } finally {
+            c.disconnect()
+        }
+        val got = "sha256:" + MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        val want = release.firmwareDigest
+        if (want != null && !want.equals(got, ignoreCase = true)) throw IOException("checksum doesn't match the release")
+        bytes
+    }
+
     private fun fetchReleases(): List<ReleaseInfo> {
         val c = open("https://api.github.com/repos/$REPO/releases?per_page=20", "application/vnd.github+json")
         val body = try { c.inputStream.bufferedReader().use { it.readText() } } finally { c.disconnect() }
@@ -149,8 +180,9 @@ class AppUpdater(private val context: Context) {
         return (0 until arr.length()).map { i ->
             val r = arr.getJSONObject(i)
             val assets = r.optJSONArray("assets") ?: JSONArray()
-            val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
-                .firstOrNull { it.optString("name").endsWith(".apk", ignoreCase = true) }
+            val files = (0 until assets.length()).map { assets.getJSONObject(it) }
+            val apk = files.firstOrNull { it.optString("name").endsWith(".apk", ignoreCase = true) }
+            val fw = files.firstOrNull { FirmwareVersion.fromAssetName(it.optString("name")) != null }
             ReleaseInfo(
                 tag = r.optString("tag_name"),
                 name = r.optString("name").ifBlank { r.optString("tag_name") },
@@ -160,6 +192,9 @@ class AppUpdater(private val context: Context) {
                 apkName = apk?.optString("name"),
                 apkUrl = apk?.optString("browser_download_url")?.takeIf { it.startsWith("https://github.com/$REPO/") },
                 apkDigest = apk?.optString("digest")?.takeIf { it.startsWith("sha256:") },
+                firmwareName = fw?.optString("name"),
+                firmwareUrl = fw?.optString("browser_download_url")?.takeIf { it.startsWith("https://github.com/$REPO/") },
+                firmwareDigest = fw?.optString("digest")?.takeIf { it.startsWith("sha256:") },
             )
         }
     }
@@ -211,5 +246,7 @@ class AppUpdater(private val context: Context) {
         private const val KEY_PRE = "include_prereleases"
         private const val AUTO_CHECK_EVERY_MS = 6L * 60 * 60 * 1000
         private const val MAX_APK_BYTES = 200L * 1024 * 1024
+        /** The band's update slot is 456 KiB. */
+        const val MAX_FIRMWARE_BYTES = 456 * 1024
     }
 }

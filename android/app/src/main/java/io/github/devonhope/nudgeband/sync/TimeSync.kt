@@ -50,6 +50,10 @@ object TimeSyncScan {
     @Volatile
     var appInForeground = false
 
+    /** A Bluetooth firmware update owns the band's connection: stay away. */
+    @Volatile
+    var bandUpdating = false
+
     /** Downloads in the background: at most one at a time. */
     private val nightSyncBusy = java.util.concurrent.atomic.AtomicBoolean(false)
 

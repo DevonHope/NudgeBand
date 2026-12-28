@@ -19,6 +19,7 @@ target_sources(app PRIVATE
 	src/pmic.c
 	src/ble.c
 	src/sleeplog_store.c
+	src/dfu.c
 	# hardware-independent, also built by tests/host
 	src/activity.c
 	src/smartwake.c
@@ -31,4 +32,10 @@ target_sources(app PRIVATE
 	src/sleeplog.c
 	src/tunelog.c
 	src/power.c
+	src/dfu_guard.c
 )
+
+# src/dfu.c uses MCUmgr's image group headers, which need MCUboot's bootutil headers.
+if(CONFIG_MCUBOOT_IMG_MANAGER)
+	target_link_libraries(app PRIVATE MCUBOOT_BOOTUTIL)
+endif()
