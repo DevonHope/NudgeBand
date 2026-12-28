@@ -17,15 +17,18 @@ transmits when a band is there. It pairs with the receiver on band rev J ([`../.
 | Tank voltage | D3, C33, R23/R24 -> ADC1 | Peak detector, 36 V peak full scale. |
 | Pad temperature | TH1 10 k NTC under the coil, R25 -> ADC2 | |
 
-GPIO: 2 = INA, 3 = INB (PIO, side-set), 4 = EN, 16 = green LED, 17 = red LED, 26/27/28 = ADC0/1/2.
+GPIO: 2 = INA, 3 = INB (PWM slice 1, phase-correct), 4 = EN, 16 = green LED, 17 = red LED, 26/27/28 = ADC0/1/2.
 
-## Firmware plan (not written yet)
+## Firmware
 
-1. **Drive:** PIO outputs INA and INB in antiphase with about 50 ns dead time. Power is set by the phase shift
-   between them (0 = off, 180° = full). Frequency stays at the tank's resonance (trimmed once, stored in flash).
-2. **Ping:** every 2 s, drive at low power for 20 ms and read current and tank voltage. A band's receiver loads the
-   coil and pulls both down from their no-band values; no band (or a key, a coin) gives a different signature.
-3. **Charge:** with a band present, raise the phase step by step while watching input power. Power climbs steeply
+Written (2026-12-28, not run on hardware yet): [`firmware/charger`](../../../../firmware/charger). The plan it follows:
+
+1. **Drive:** one PWM slice drives INA and INB: each leg is high for d of the period, centred on opposite
+   half-cycles, so power scales with sin(πd) (d = 0.5 is a full square wave). Frequency is set to the tank's
+   resonance with the band on it by a quick sweep each time a band is found.
+2. **Ping:** every 2 s, drive at low power for 20 ms and read current and tank voltage. The series tank is tuned for the
+   coil with a band on it, so the empty pad draws the least; a band (or metal) raises the ping current.
+3. **Charge:** with a band present, raise the duty step by step while watching input power. Power climbs steeply
    until the band's charger has enough, then flattens (only the band's LDO loss keeps growing). Hold a small margin
    above that knee and re-check every 30 s. This keeps the band's VRECT near 6 V without any messages from the band.
 4. **Stop:** if the input power stays low for a while (band charged) drop back to ping, so the pad idles cool. Stop
