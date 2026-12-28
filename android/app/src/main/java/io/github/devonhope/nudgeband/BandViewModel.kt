@@ -634,6 +634,9 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
             if (running.major != target.major || running.minor != target.minor) {
                 throw BandException("The band went back to $running: the new firmware didn't start properly. Nothing is lost.")
             }
+            if (!bandUpdater.runningTrial(address)) {
+                throw BandException("The band didn't start the new firmware (it kept $running). Nothing is lost.")
+            }
             val healthy = after.timeSet && (!before.alarmSaved || after.alarmSaved)
             if (!healthy) {
                 _bandFirmware.value = BandFirmware.Working("Putting the old firmware back", null)
