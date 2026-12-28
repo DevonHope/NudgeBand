@@ -1,5 +1,5 @@
 import sys,json,random
-sys.path.insert(0,'/mnt/project-files/sleep-algorithm-2026-12-28/prototype')
+sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else '.')  # folder with the prototype algo2.py
 from algo2 import analyse
 random.seed(7)
 out=[]

@@ -1,6 +1,8 @@
 package io.github.devonhope.nudgeband.ui
 
 import android.text.format.DateFormat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -22,6 +24,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -65,6 +68,7 @@ import io.github.devonhope.nudgeband.protocol.SleepView
 import io.github.devonhope.nudgeband.protocol.WakeKind
 import io.github.devonhope.nudgeband.protocol.WakeSummary
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.ln
@@ -89,6 +93,10 @@ fun SleepScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
     // Oldest first; the page opens on the newest night.
     val nights = remember(history) { history.nights().map { NightItem(it, SleepAnalyzer.analyse(it)) } }
     var selectedStart by rememberSaveable { mutableStateOf<Long?>(null) }
+    // The system's Save dialog: the user picks where the zip goes (e.g. Downloads), nothing is shared.
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        uri?.let(vm::exportSleep)
+    }
     val index = nights.indexOfFirst { it.startUtc == selectedStart }.takeIf { it >= 0 } ?: nights.lastIndex
 
     LazyColumn(
@@ -98,6 +106,11 @@ fun SleepScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
         item {
             Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Sleep", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+                OutlinedButton(
+                    onClick = { exportLauncher.launch("nudgeband-sleep-${LocalDate.now()}.zip") },
+                    enabled = history.epochs.isNotEmpty() && !busy,
+                ) { Text("Export") }
+                Spacer(Modifier.width(8.dp))
                 Button(onClick = vm::syncLog, enabled = link is LinkState.Connected && !busy) { Text("Sync") }
             }
         }

@@ -2,6 +2,7 @@ package io.github.devonhope.nudgeband
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.devonhope.nudgeband.band.BandConnection
@@ -508,6 +509,20 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         val sim = simulator ?: return@run
         val wake = sim.simulateNight()
         _message.value = "Simulated a night: woke for \"${wake.reason.label}\". Tap Sync to download it."
+    }
+
+    /** Saves every stored night to [uri] (a file the user picked with the system's Save dialog). */
+    fun exportSleep(uri: Uri) = run(null) {
+        val app = getApplication<Application>()
+        val info = mapOf(
+            "app_version" to BuildConfig.VERSION_NAME,
+            "exported_utc" to (System.currentTimeMillis() / 1000).toString(),
+        )
+        val nights = withContext(Dispatchers.IO) {
+            val out = app.contentResolver.openOutputStream(uri, "w") ?: error("Couldn't open the export file")
+            out.use { sleepData.exportTo(it, info) }
+        }
+        _message.value = "Exported $nights ${if (nights == 1) "night" else "nights"}"
     }
 
     fun clearHistory() = viewModelScope.launch {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import io.github.devonhope.nudgeband.band.BandConnection
 import io.github.devonhope.nudgeband.protocol.LogPacket
+import io.github.devonhope.nudgeband.protocol.SleepExport
 import io.github.devonhope.nudgeband.protocol.SleepLog
 import io.github.devonhope.nudgeband.protocol.SleepProfile
 import io.github.devonhope.nudgeband.protocol.TuningNight
@@ -12,6 +13,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.io.OutputStream
+import java.time.ZoneId
 import java.util.TimeZone
 
 /**
@@ -62,6 +65,20 @@ class SleepData private constructor(context: Context, val simulated: Boolean) {
             rebuild(merged)
             (merged.epochs.size - before).also { Log.i(TAG, "night sync: ${log.epochs.size} epochs from the band, $it new") }
         }
+    }
+
+    /**
+     * Writes every stored epoch and event, plus the app's own stored files unchanged, as a zip
+     * (see [SleepExport]). Read-only: nothing stored is changed. Call off the main thread.
+     */
+    suspend fun exportTo(out: OutputStream, info: Map<String, String>): Int = lock.withLock {
+        loadLocked()
+        val log = _history.value
+        val raw = linkedMapOf<String, ByteArray>()
+        listOf(store.file, profileFile).filter { it.isFile }.forEach { raw[it.name] = it.readBytes() }
+        tuningDir.listFiles()?.filter { it.isFile }?.forEach { raw["tuning/${it.name}"] = it.readBytes() }
+        SleepExport.writeZip(out, log, ZoneId.systemDefault(), raw, info + ("store" to if (simulated) "simulated band" else "real band"))
+        SleepExport.splitNights(log).size
     }
 
     suspend fun clear() = lock.withLock {
