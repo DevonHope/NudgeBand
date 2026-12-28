@@ -77,6 +77,25 @@ class SleepAnalyzerTest {
         assertTrue(r.settlingMinutes in 30..32)
     }
 
+    @Test fun bandNotOnYetEvenWhenNearlyAsHighAsSleep() {
+        // Two real lead-ins sat at 85-87 % of the sleeping level, with a stray bump, for 1.5 h.
+        val lead = List(180) { if (it == 90) 6000 else 415 + it % 20 }
+        val a = night(lead = lead)
+        val r = SleepAnalyzer.analyse(log(a, a.size - 1 to LogEventKind.WOKE_LIGHT_SLEEP))!!
+        assertEquals(SleepStage.OFF_WRIST, r.stages[30])
+        assertEquals(SleepStage.OFF_WRIST, r.stages[170])
+        assertEquals(t0 + 180 * ep, r.bandOnUtc)
+        assertTrue(r.periodStart >= 240, "onset index ${r.periodStart}")
+    }
+
+    @Test fun lateFirstMovementIsNotALeadIn() {
+        // 3 h+ of quiet before any sustained movement: treated as sleep, not a band on the table.
+        val lead = List(400) { if (it % 40 == 20) 20000 else 420 + it % 20 }
+        val a = night(lead = lead)
+        val r = SleepAnalyzer.analyse(log(a, a.size - 1 to LogEventKind.WOKE_LIGHT_SLEEP))!!
+        assertEquals(t0, r.bandOnUtc)
+    }
+
     @Test fun stillWearerIsNeverOffWrist() {
         // A night median under 300 never triggers the off-wrist rules.
         val a = List(200) { 50 } + List(200) { 10 }

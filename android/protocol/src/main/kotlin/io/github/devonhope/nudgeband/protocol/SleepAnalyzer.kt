@@ -51,7 +51,7 @@ data class NightAnalysis(
 }
 
 /**
- * The night analysis. Rules (tuned on 9 real nights from one wearer, 2026-12):
+ * The night analysis. Rules (tuned on 9 real nights from one wearer, checked on 15, 2026-12):
  *
  * - **Baseline**: median of the worn epochs. Wrist-worn, lying still reads about 400-550 mg with
  *   this band (sensor noise + breathing), off the wrist about 250-360.
@@ -63,8 +63,9 @@ data class NightAnalysis(
  *   apart count as one spell.
  *   Everything else asleep is **Settled**.
  * - **Off wrist**: the 10 min median is under 60 % of the night median (needs a night median of
- *   300+), or the night begins with a stretch below 80 % of the baseline before any restless
- *   spell (night start fired, band not on yet).
+ *   300+), or the night begins with a stretch below 90 % of the baseline before the first
+ *   sustained movement within 3 h (night start fired, band not on yet; the old 80 % / restless-spell
+ *   rule missed two of the 15 nights it was checked on).
  * - **Sleep period**: from the first 20 min block of sleep to the band's wake event (or the end of
  *   the last 20 min block if there is none).
  */
@@ -81,7 +82,8 @@ object SleepAnalyzer {
     const val MIN_BLOCK = 40 // 20 min
     private const val OFF_HALF = 10
     private const val OFF_PERCENT = 60
-    private const val LEAD_PERCENT = 80
+    private const val LEAD_PERCENT = 90
+    private const val LEAD_MAX = 360 // only in the first 3 h
     const val OFF_WRIST_MIN_FLOOR = 300
     private const val LONG_AWAKE = 10 // 5 min
 
@@ -222,24 +224,28 @@ object SleepAnalyzer {
                 val moving = BooleanArray(n) { worn[it] && a[it] >= bar }
                 fun movesAround(i: Int) = (maxOf(0, i - RESTLESS_HALF)..minOf(n - 1, i + RESTLESS_HALF)).count { moving[it] }
 
-                // Band not on yet: a low stretch at the start, before the first restless spell.
+                fun sustained(i: Int): Boolean {
+                    val r = maxOf(0, i - WAKE_HALF) until minOf(n, i + WAKE_HALF)
+                    val d = r.count { worn[it] }
+                    return d >= WAKE_MIN_DATA && 2 * r.count { moving[it] } >= d
+                }
+
+                // Band not on yet: the night starts flat and the first sustained movement (putting
+                // the band on, getting into bed) comes later. A low stretch before it is off wrist.
+                // (Was "before the first restless spell, under 80 %": missed two lead-ins at 85-87 %.)
                 if (baseline >= OFF_WRIST_MIN_FLOOR) {
-                    val spell = (0 until n).firstOrNull { worn[it] && movesAround(it) >= RESTLESS_MOVES } ?: n
-                    // The band went on at the spell's first move.
-                    val first = (maxOf(0, spell - RESTLESS_HALF) until n).firstOrNull { moving[it] } ?: n
+                    val firstAwake = (0 until n).firstOrNull { worn[it] && sustained(it) } ?: n
+                    // The band went on at the first move of that stretch.
+                    val first = (maxOf(0, firstAwake - WAKE_HALF) until n).firstOrNull { moving[it] } ?: n
                     val lead = (0 until first).filter { worn[it] }.map { a[it] }
-                    if (first >= MIN_BLOCK && lead.isNotEmpty() && median(lead) * 100 < baseline * LEAD_PERCENT) {
+                    if (first in MIN_BLOCK..LEAD_MAX && lead.isNotEmpty() && median(lead) * 100 < baseline * LEAD_PERCENT) {
                         for (i in 0 until first) if (worn[i]) { off[i] = true; worn[i] = false }
                     }
                 }
 
                 val awake = BooleanArray(n)
                 for (i in 0 until n) {
-                    if (!worn[i]) continue
-                    val r = maxOf(0, i - WAKE_HALF) until minOf(n, i + WAKE_HALF)
-                    val d = r.count { worn[it] }
-                    val m = r.count { moving[it] }
-                    awake[i] = d >= WAKE_MIN_DATA && 2 * m >= d
+                    awake[i] = worn[i] && sustained(i)
                 }
                 // After 4 min or more awake, the next minute stays awake.
                 var run = 0

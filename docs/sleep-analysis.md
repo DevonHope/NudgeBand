@@ -19,7 +19,7 @@ rate. Restless spells often line up with the lighter part of a sleep cycle, but 
 awake looks like settled sleep, and the cycle rhythm in wrist movement is weak (see below). All of
 it is an estimate, not a medical measurement.
 
-The rules were tuned on 9 real nights from one wearer, with no sleep-lab reference. Typical values
+The rules were tuned on 9 real nights from one wearer and checked on 6 more (the band-not-on-yet rule was loosened after that check), with no sleep-lab reference. Typical values
 on those nights: worn and still 450-550 mg per epoch, off the wrist 250-360, a turn-over
 5,000-65,000. More wearers and a "how did you sleep?" answer would make the tuning better.
 
@@ -28,7 +28,7 @@ on those nights: worn and still 450-550 mg per epoch, off the wrist 250-360, a t
 | Stage | Rule |
 | --- | --- |
 | No data | `0xFFFF` from the band (on the dock, or a buzz) |
-| Off wrist | the 10 min median is under 60 % of the night median (only if that median is 300+), or the night begins with a stretch under 80 % of the baseline before the first restless spell (night start fired at a set time, band not on yet) |
+| Off wrist | the 10 min median is under 60 % of the night median (only if that median is 300+), or the night begins with a stretch under 90 % of the baseline before the first sustained movement, within the first 3 h (night start fired at a set time, band not on yet) |
 | Awake | at least half of the worn epochs in the 5 min around it are moving; after 4 min or more awake, the next minute too |
 | Restless | asleep, with 4 or more moving epochs in the 10 min around it |
 | Settled | asleep otherwise |
