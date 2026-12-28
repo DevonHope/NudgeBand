@@ -1,27 +1,41 @@
-# NudgeBand band case rev J (planned, not modelled yet)
+# NudgeBand band case rev J
 
-Rev J's board adds an inductive charging receiver (see [`../pcb`](../pcb)). This folder holds only the fit check so
-far: `nudgeband-rev-j-coil-fit.png` from `coil_fit_sketch.py` (2D plan and section, rev I numbers). The printable
-case will be rev I's with these changes once the schematic is approved:
+Rev I's case with room for the inductive charging receiver ([`../receiver`](../receiver), [`../pcb`](../pcb)).
+Only the wrist cover changes; the shell, latch bar and dev shell are rev I's, exported again under rev J names.
+**The case stays 10.7 mm tall** and the cell stays at rev I's height.
 
-- **Coil under the cell.** A Ø15.3 mm recess in the cover floor for the Würth 760308101219 coil (Ø15 x 0.6 mm),
-  centred under the cell at x 115.4, y 107.5. The coil just fits the 15.3 mm inner width; add 0.2 mm relief into
-  each side wall there in case the coil is at its +0.5 mm tolerance.
-- **Ferrite between coil and cell.** 0.2 mm Würth 354005 sheet, cut to about 16 x 15.3 mm, stuck on the coil. It
-  shields the cell from the field and raises the coupling.
-- **Floor 0.6 mm** under the coil (rev I: magnets in Ø4.3 pockets with a 0.2 mm skin). Coil + ferrite + tape is
-  0.85 mm (up to 1.1 mm at the coil's tolerance), inside the 1.7 mm that the magnets use now, so **the cell stays at
-  z 1.7 and the case stays 10.7 mm tall**.
-- **The two under-cell magnets go.** Metal inside the coil heats up and detunes it. The rev I end magnets at x 137
-  stay and hold the band on the dock and on the charger pad (both get matching magnets at that end).
-- **Dock contacts stay.** The contact carrier, spring pins and their windows are unchanged, so the dock still
-  flashes, rescues and charges the band.
+![plan and section](nudgeband-case-rev-j-preview.png)
 
-- **Receiver add-on board** (2026-12-28, dev's choice: [`../receiver`](../receiver)). A 5.5 x 8.5 mm pocket for the
-  5.4 x 8.4 x 0.8 mm board (about 1.6 mm tall with parts) at the antenna end of the cell, band x 100.7-106.1,
-  y 100.7-109.1, clear of the antenna keep-out. The cell's end stop there is thinned to make room.
-- **Wire route.** A 0.6 mm channel along the cover wall from the add-on board, over the cell, to the band board's
-  TP801/TP802 pads above the motor.
+| | rev I | rev J |
+| --- | --- | --- |
+| Under-cell magnets (x 112.5 / 120.5) | 2 x Ø4 x 1.5 | **none**, pockets filled (metal inside the coil heats up and detunes it) |
+| Under the cell | magnets in Ø4.3 pockets, 0.2 mm skin | **coil recess Ø15.5**, 0.5 mm floor, top at the cell's underside (z 1.70) |
+| Cell rests on | the two magnets (z 1.70) | **two 0.7 x 8 mm ribs** at the cell's ends (z 1.70) |
+| Antenna end | cell end stop x 105-106.5 | **receiver pocket** 5.6 x 8.6 x 0.4 mm in the floor, end stop cut back to x 106.15 beside it |
+| End magnets (x 137) | 2 x Ø4 x 1.5 | same: they hold the band on the dock and on the charger pad |
 
-Things to watch: the coil edge is 3.7 mm from the chip antenna's keep-out (re-tune the antenna with the coil
-fitted), and the motor sits about 2 mm past the coil edge.
+## What goes in
+
+- **Coil:** Würth 760308101219 (Ø15 x 0.6 mm), leads up, taped into the recess (thin double-sided tape, 0.05 mm).
+- **Ferrite:** Würth 354005 sheet (0.2 mm) cut to a **Ø15.3 mm disc**, stuck on the coil. It sits between the coil
+  and the cell, shields the cell from the field and raises the coupling.
+- Stack: 0.5 floor + 0.05 tape + 0.6 coil + 0.05 tape + 0.2 ferrite = top at z 1.36, 0.34 mm under the cell. A coil
+  at the top of its tolerance (0.85 mm) still leaves 0.09 mm.
+- **Receiver board:** parts up in the pocket at the antenna end (band x 100.7-106.1, y 100.7-109.1), clear of the
+  antenna keep-out (y > 109.1). A dot of CA glue holds it. Coil leads to TP1/TP2.
+- **Wires:** two thin wires (0.1 mm enamelled or 36 AWG PTFE) from the receiver's TP3 (VOUT) and TP4 (GND) up past the
+  cell's end, along the top of the cell (0.95 mm room under the board) to TP801 / TP802 on the board's B side.
+
+## Checks (`python case_rev_j.py OUT_DIR`)
+
+Every part a single valid solid. Cell, board and latch bar: 0 overlap with the cover. Coil stack (nominal and
+thickest) and receiver board: 0 overlap with the cover, cell and board. The motor-lip and board-in-shell overlaps
+printed by the script (0.99 / 1.09 mm³) are rev I's, unchanged.
+
+Things to watch: re-tune the chip antenna with the coil and receiver fitted; check the motor (2 mm past the coil's
+edge) doesn't detune the coil. The charger pad needs the matching end magnets (charger case rev A has them).
+
+Files: `nudgeband-case-rev-j-{shell,cover,dev-shell,latch-bar}.{stl,step}`, `nudgeband-case-rev-j-latch-bar-PRINT-standing.stl`,
+`fit-{receiver-coil,ferrite-disc,receiver-board}.step`, `nudgeband-case-rev-j-preview.png`.
+Build: `python case_rev_j.py .` then `python preview_rev_j.py .` (needs build123d, trimesh, shapely, matplotlib).
+Superseded sketch from the schematic stage: `coil_fit_sketch.py` / `nudgeband-rev-j-coil-fit.png`.

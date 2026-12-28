@@ -50,8 +50,9 @@ third, where the level shifters and spring pins were.
   all pass. Warnings left: one silkscreen overlap (C34 / U5 outlines), footprint-library links that resolve with
   KiCad's global libraries, schematic parity notes for pins the schematic marks unconnected, and C32 (the DNP tank
   trim) being excluded from the BOM on the board only.
-- **Coil position:** the coil (Ø19 mm) is off the board on TP5/TP6. Where it sits over the board, and so which parts
-  need a standoff under the ferrite, is decided with the charger case (next step).
+- **Coil position:** the coil (Ø19 mm) sits in the case's top plate, centred under the band's coil at (115.4, 107.5),
+  over the RP2040. The plate keeps 2.69 mm between the board and the ferrite, so no part needs a standoff. Its leads
+  run in a channel in the plate to TP5/TP6. See [`../case`](../case).
 
 ## Parts still to confirm at the BOM pass
 
