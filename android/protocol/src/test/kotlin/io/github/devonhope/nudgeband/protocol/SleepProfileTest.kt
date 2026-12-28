@@ -34,10 +34,14 @@ class SleepProfileTest {
     @Test fun oneNight() {
         val f = SleepProfile.analyse(night(0))
         assertNotNull(f)
-        assertEquals(day - 60 * 60, f.onsetUtc) // 23:00, after 30 min awake
+        // 23:00 after 30 min awake, plus the minute that stays awake after a long spell.
+        assertTrue(f.onsetUtc!! - (day - 60 * 60) in 0..120, "onset ${f.onsetUtc}")
         assertEquals(day + 6 * 3600, f.wakeUtc)
         assertEquals(LogEventKind.WOKE_LIGHT_SLEEP, f.woke)
-        assertEquals(420, f.asleepMinutes)
+        assertTrue(f.asleepMinutes!! in 418..420)
+        assertTrue(f.complete)
+        // 5 min of non-stop movement every 90 min counts as awake: 5 after onset.
+        assertEquals(5, f.awakenings)
         assertEquals(50, f.quietMedian)
         assertTrue(f.cycleMinutes!! in 85..95, "cycle ${f.cycleMinutes}")
     }
@@ -46,9 +50,11 @@ class SleepProfileTest {
         val p = SleepProfile.build(all(3), 0, day + 3 * 86_400L)
         assertEquals(3, p.nightsUsed)
         assertTrue(p.ready)
-        assertEquals(23 * 60, p.typicalOnsetMinute)
+        assertTrue(p.typicalOnsetMinute!! in 23 * 60..23 * 60 + 2)
         assertEquals(6 * 60, p.typicalWakeMinute)
-        assertEquals(420, p.typicalAsleepMinutes)
+        assertTrue(p.typicalAsleepMinutes!! in 418..420)
+        assertTrue(p.typicalSleptMinutes!! < p.typicalAsleepMinutes!!)
+        assertEquals(0, p.wakeSpreadMinutes)
         assertEquals(0, p.onsetSpreadMinutes)
         assertEquals(50, p.quietBaseline)
         assertTrue(p.suggestedFloor in SleepProfile.FLOOR_MIN..SleepProfile.FLOOR_MAX)
@@ -65,7 +71,7 @@ class SleepProfileTest {
     @Test fun bedtimeAcrossMidnight() {
         // Onset 23:00 UTC seen at offset +120 is 01:00 local; the median must not wrap to noon.
         val p = SleepProfile.build(all(3), 120, day)
-        assertEquals(60, p.typicalOnsetMinute)
+        assertTrue(p.typicalOnsetMinute!! in 60..62)
         assertEquals(8 * 60, p.typicalWakeMinute)
     }
 
@@ -73,5 +79,9 @@ class SleepProfileTest {
         val p = SleepProfile.build(all(3), 0, day)
         assertEquals(p, SleepProfile.decode(p.encode()))
         assertEquals(null, SleepProfile.decode("garbage"))
+        // Version 1 files (before the new measures) still load.
+        val v1 = SleepProfile.decode("version=1\nnights=3\nquiet=50\nfloor=300\n")
+        assertEquals(3, v1?.nightsUsed)
+        assertEquals(null, v1?.typicalSleptMinutes)
     }
 }
