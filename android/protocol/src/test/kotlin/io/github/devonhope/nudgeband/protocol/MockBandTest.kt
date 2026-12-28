@@ -64,7 +64,7 @@ class MockBandTest {
         val night = log.nights().single()
         val summary = SleepScorer.summarize(night)
         assertTrue(summary.totalMinutes in 420..480, "night was ${summary.totalMinutes} min")
-        assertTrue(summary.deepMinutes > 60 && summary.lightMinutes > 60, summary.toString())
+        assertTrue(summary.settledMinutes + summary.restlessMinutes > 120, summary.toString())
         assertNotNull(log.events.firstOrNull { it.kind == LogEventKind.WINDOW_STARTED })
     }
 

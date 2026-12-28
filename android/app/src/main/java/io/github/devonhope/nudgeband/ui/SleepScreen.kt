@@ -109,13 +109,13 @@ private fun NightDetail(night: SleepLog) {
             Hypnogram(
                 night, stages, windowStart?.utc, wake?.utc,
                 Modifier.fillMaxWidth().height(120.dp).semantics {
-                    contentDescription = "Sleep chart: ${formatMinutes(summary.deepMinutes)} still, " +
-                        "${formatMinutes(summary.lightMinutes)} restless"
+                    contentDescription = "Sleep chart: ${formatMinutes(summary.settledMinutes)} settled, " +
+                        "${formatMinutes(summary.restlessMinutes)} restless"
                 },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Legend(StageColors.deep, "Still ${formatMinutes(summary.deepMinutes)}")
-                Legend(StageColors.light, "Restless ${formatMinutes(summary.lightMinutes)}")
+                Legend(StageColors.deep, "Settled ${formatMinutes(summary.settledMinutes)}")
+                Legend(StageColors.light, "Restless ${formatMinutes(summary.restlessMinutes)}")
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Legend(StageColors.awake, "Awake ${formatMinutes(summary.awakeMinutes)}")
@@ -183,8 +183,8 @@ private fun Hypnogram(night: SleepLog, stages: List<SleepStage>, windowUtc: Long
         val barWidth = (size.width * night.epochSeconds / span).coerceAtLeast(1f)
         night.epochs.forEachIndexed { i, e ->
             val (color, level) = when (stages[i]) {
-                SleepStage.DEEP -> StageColors.deep to 0.35f
-                SleepStage.LIGHT -> StageColors.light to 0.7f
+                SleepStage.SETTLED -> StageColors.deep to 0.35f
+                SleepStage.RESTLESS -> StageColors.light to 0.7f
                 SleepStage.AWAKE -> StageColors.awake to 1f
                 SleepStage.NO_DATA -> StageColors.noData to 0.1f
                 SleepStage.OFF_WRIST -> StageColors.offWrist to 0.1f
