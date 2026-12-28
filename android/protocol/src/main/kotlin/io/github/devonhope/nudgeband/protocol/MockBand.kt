@@ -224,7 +224,7 @@ class MockBand(
 
     /** The alarm at [utc] is used up: no other regular alarm that day, and a one-off is DONE. */
     fun markDone(utc: Long) {
-        doneUtc = utc
+        doneUtc = max(doneUtc, utc)
         if (oneOff.set && oneOff.utc(offsetMinutes)?.let { kotlin.math.abs(it - utc) <= 3600 } == true) oneOff = oneOff.copy(done = true)
     }
 
@@ -280,6 +280,9 @@ class MockBand(
         events += LogPacket.Event(0, decision.utc + 60, LogEventKind.DISMISSED)
         lastWakeReason = decision.reason
         lastWakeUtc = decision.utc
+        // Like the band after a real wake: that alarm is used up, so the regular alarm doesn't
+        // ring again that day (only the latest night counts; older ones keep the later mark).
+        markDone(decision.utc)
         batteryPercent = max(2, batteryPercent - 2)
         notifyStatus()
         return decision

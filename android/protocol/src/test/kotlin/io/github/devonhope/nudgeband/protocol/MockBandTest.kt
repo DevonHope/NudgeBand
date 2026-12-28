@@ -43,6 +43,18 @@ class MockBandTest {
         assertEquals(MockBand.Att.VALUE_NOT_ALLOWED, b.write(NudgeUuids.ALARM, bad))
     }
 
+    @Test fun simulatedWakeSkipsRestOfDayLikeTheBand() {
+        // 2026-12-28 test: after a simulated wake, moving the alarm to later today showed it for
+        // today. The real band skips the rest of the day; so must the simulator.
+        val (b, _) = band()
+        b.write(NudgeUuids.TIME, TimeSync(now, offset).encode())
+        b.write(NudgeUuids.ALARM, AlarmConfig(enabled = true, hour = 7, minute = 0).encode())
+        b.simulateNight()
+        b.write(NudgeUuids.ALARM, AlarmConfig(enabled = true, hour = 15, minute = 30).encode())
+        val next = BandStatus.decode(b.read(NudgeUuids.STATUS)).nextAlarmUtc
+        assertEquals(LocalDateTime.of(2026, 11, 11, 15, 30).toEpochSecond(ZoneOffset.ofHours(-5)), next)
+    }
+
     @Test fun simulatedNightWakesInsideWindowAndDownloads() {
         val (b, got) = band()
         b.write(NudgeUuids.TIME, TimeSync(now, offset).encode())

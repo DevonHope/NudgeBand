@@ -221,6 +221,7 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         val c = _connection.value
         val address = savedBandAddress
         if (c.isSimulated || address == null || userDisconnected || !foreground || bandUpdating) return
+        if (System.currentTimeMillis() < installingUntilMs) return
         if (autoJob?.isActive == true) return
         if (c.link.value is LinkState.Connected || c.link.value is LinkState.Connecting || c.link.value == LinkState.Scanning) return
         autoJob = viewModelScope.launch {
@@ -431,6 +432,24 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         val address = savedBandAddress ?: return
         connect(FoundBand(savedBandName ?: "NudgeBand", address, 0))
     }
+
+    /**
+     * Installs a downloaded app update. Lets go of the band cleanly first: Android kills the app
+     * to replace it, and a link (or a pending connect) left behind by the killed app can stall the
+     * first connect of the new one (v0.13.1-beta.1 update, 2026-12-28: "Connecting..." for 50 s+,
+     * fixed by a force-stop). Auto-reconnect waits 2 minutes, so Android's install prompt
+     * (which pauses the app) doesn't bring the link back.
+     */
+    fun installAppUpdate(apk: java.io.File) {
+        installingUntilMs = System.currentTimeMillis() + 120_000
+        stopAutoReconnect()
+        if (!_connection.value.isSimulated) _connection.value.disconnect()
+        if (!updater.install(apk)) { // sent to Android's "install unknown apps" setting instead
+            installingUntilMs = 0
+            startAutoReconnect()
+        }
+    }
+    @Volatile private var installingUntilMs = 0L
 
     fun disconnect() {
         userDisconnected = true

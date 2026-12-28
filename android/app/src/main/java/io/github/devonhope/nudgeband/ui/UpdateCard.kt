@@ -67,7 +67,7 @@ fun UpdateBanner(vm: BandViewModel) {
                     Text("Downloading... ${s.percent} %", style = MaterialTheme.typography.bodySmall)
                 }
                 is State.ReadyToInstall -> {
-                    Button(onClick = { vm.updater.install(s.apk) }) { Text("Install") }
+                    Button(onClick = { vm.installAppUpdate(s.apk) }) { Text("Install") }
                     Text(
                         "If Android asks, allow NudgeBand to install apps, then tap Install again.",
                         style = MaterialTheme.typography.bodySmall,
