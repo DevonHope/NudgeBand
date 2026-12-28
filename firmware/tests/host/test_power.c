@@ -101,6 +101,12 @@ void test_power(void)
 	power_plan(&in, &p);
 	CHECK(!p.adv_fast);
 
+	/* No clock with an alarm on: fast until the phone sets it. */
+	in = day();
+	in.clock_unknown = true;
+	power_plan(&in, &p);
+	CHECK(p.adv_fast);
+
 	/* Connected: battery every epoch for the app. */
 	in = day();
 	in.connected = true;

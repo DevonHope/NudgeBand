@@ -2,12 +2,16 @@
  * NudgeBand firmware: track movement all night, wake the wearer gently in light sleep inside the
  * window before the alarm. Status of every part: ../TODO.md.
  */
+#include <stddef.h>
 #include <string.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/bluetooth/services/bas.h>
 #include <zephyr/drivers/hwinfo.h>
+#include <zephyr/drivers/timer/nrf_grtc_timer.h>
+#include <zephyr/linker/section_tags.h>
+#include <zephyr/sys/crc.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
 
@@ -42,6 +46,7 @@ static uint32_t utc_at_set;
 static int64_t uptime_at_set_ms;
 static int16_t tz_offset_min;
 static bool time_set;
+static bool time_restored; /* the clock came back from before a reset: ask the phone to confirm */
 
 static struct nb_alarm_cfg alarm_cfg;
 static bool alarm_saved; /* alarm_cfg came from the app (now or from flash), not the defaults */
@@ -198,6 +203,86 @@ static void open_night_locked(uint32_t now, enum night_reason why)
 	LOG_INF("night started (reason %d)", why);
 }
 
+/*
+ * Clock kept through a reset (fw 0.12). Dec 2026: a restart in the night left the clock unset, so
+ * the morning alarm couldn't ring. RAM marked __noinit isn't cleared by a reset (only power-on or
+ * brown-out loses it), and the GRTC system counter (1 MHz) may keep counting through it. The main
+ * loop saves the time here every time it wakes (every 2 s at night, 30 s by day). After a reset
+ * the time comes back as the saved time plus the counter's progress, or plus a few seconds if the
+ * counter restarted. After a flat battery the check fails and the clock stays unset.
+ */
+#define CLOCK_KEEP_MAGIC 0x4E42434Bu /* "NBCK" */
+
+struct clock_keep {
+	uint32_t magic;
+	uint32_t utc;
+	uint64_t counter_us;
+	uint32_t done_alarm_utc; /* so an alarm already stopped this morning doesn't ring again */
+	int16_t tz_offset_min;
+	uint16_t reserved;
+	uint32_t crc;
+};
+
+static __noinit struct clock_keep keep;
+
+static uint32_t keep_crc(const struct clock_keep *k)
+{
+	return crc32_ieee((const uint8_t *)k, offsetof(struct clock_keep, crc));
+}
+
+static void clock_keep_save(void)
+{
+	k_mutex_lock(&lock, K_FOREVER);
+	if (time_set) {
+		keep.magic = CLOCK_KEEP_MAGIC;
+		keep.utc = band_now_utc();
+		keep.counter_us = z_nrf_grtc_timer_read();
+		keep.done_alarm_utc = done_alarm_utc;
+		keep.tz_offset_min = tz_offset_min;
+		keep.reserved = 0;
+		keep.crc = keep_crc(&keep);
+	}
+	k_mutex_unlock(&lock);
+}
+
+/* At boot, before the alarm is armed. Not after a power-on or brown-out: RAM was lost. */
+static void clock_keep_restore(uint8_t reset_kind)
+{
+	uint64_t counter = z_nrf_grtc_timer_read();
+	uint32_t gap_s = 2; /* the counter restarted: the reset itself takes about a second */
+	bool ok = reset_kind != NB_RESET_POWER && keep.magic == CLOCK_KEEP_MAGIC &&
+		  keep.crc == keep_crc(&keep);
+
+	keep.magic = 0; /* one use */
+	if (!ok) {
+		LOG_INF("clock: nothing kept, waiting for the phone");
+		return;
+	}
+	if (counter > keep.counter_us && counter - keep.counter_us < 3600ull * 1000000ull) {
+		gap_s = (uint32_t)((counter - keep.counter_us) / 1000000ull);
+	}
+	k_mutex_lock(&lock, K_FOREVER);
+	utc_at_set = keep.utc + gap_s;
+	uptime_at_set_ms = k_uptime_get();
+	tz_offset_min = keep.tz_offset_min;
+	done_alarm_utc = keep.done_alarm_utc;
+	time_set = true;
+	time_restored = true;
+	rearm_locked();
+	k_mutex_unlock(&lock);
+	LOG_WRN("clock: kept through the reset (%u s gap), alarm re-armed", gap_s);
+}
+
+bool band_clock_unknown(void)
+{
+	bool unknown;
+
+	k_mutex_lock(&lock, K_FOREVER);
+	unknown = !time_set && (alarm_cfg.flags & NB_ALARM_FLAG_ENABLED);
+	k_mutex_unlock(&lock);
+	return unknown;
+}
+
 void band_set_time(const struct nb_time *t)
 {
 	k_mutex_lock(&lock, K_FOREVER);
@@ -211,6 +296,7 @@ void band_set_time(const struct nb_time *t)
 	uptime_at_set_ms = k_uptime_get();
 	tz_offset_min = t->tz_offset_min;
 	time_set = true;
+	time_restored = false;
 	if (undocked_since_utc == 0 && !pmic_docked()) {
 		undocked_since_utc = t->utc; /* off the dock since before the clock was known */
 	}
@@ -240,7 +326,7 @@ static bool time_sync_wanted(void)
 	bool want;
 
 	k_mutex_lock(&lock, K_FOREVER);
-	if (!time_set) {
+	if (!time_set || time_restored) {
 		want = true;
 	} else {
 		uint32_t age_s = (uint32_t)((k_uptime_get() - uptime_at_set_ms) / 1000);
@@ -855,7 +941,8 @@ int main(void)
 	(void)charge_led_init();
 	(void)haptics_init();
 	err = accel_init();
-	(void)ble_init();
+	(void)ble_init(); /* loads the alarm and night settings */
+	clock_keep_restore(boot_reset_kind);
 	ble_set_log_ready(atomic_get(&log_unread) != 0); /* loaded from flash by ble_init() */
 	battery_refresh();
 
@@ -909,6 +996,7 @@ int main(void)
 			in.streaming = want;
 			in.connected = ble_connected();
 			in.docked = pmic_docked();
+			in.clock_unknown = !in.now_utc && (alarm_cfg.flags & NB_ALARM_FLAG_ENABLED);
 			in.uptime_s = (uint32_t)up_s;
 			in.since_undock_s = undock_uptime_s < 0 ? UINT32_MAX : (uint32_t)(up_s - undock_uptime_s);
 			if (!time_set) {
@@ -918,6 +1006,7 @@ int main(void)
 			power_plan(&in, &plan);
 		}
 		ble_set_adv_fast(plan.adv_fast);
+		clock_keep_save();
 
 		if (accel_ok && plan.sensor_on != sensor_on) {
 			if (plan.sensor_on) {

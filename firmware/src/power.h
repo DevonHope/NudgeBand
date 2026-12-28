@@ -36,6 +36,7 @@ struct power_in {
 	bool streaming;            /* the app asked for live motion */
 	bool connected;            /* a phone is connected */
 	bool docked;
+	bool clock_unknown;        /* an alarm is on but the clock is unset: the phone must find us */
 	uint32_t uptime_s;
 	uint32_t since_undock_s;   /* seconds since the band left the dock; UINT32_MAX if never/docked */
 	uint32_t since_flag_s;     /* seconds since a sync flag went up; UINT32_MAX if none is up */

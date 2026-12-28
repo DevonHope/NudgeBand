@@ -49,4 +49,7 @@ void band_motion_stream(bool on);
 /* Dock or charge state changed: refresh battery + Status soon (from any thread). */
 void band_power_changed(void);
 
+/* No clock (never set, or lost in a power loss) while an alarm is on: the alarm can't ring. */
+bool band_clock_unknown(void);
+
 #endif

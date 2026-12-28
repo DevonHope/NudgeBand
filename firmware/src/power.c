@@ -16,7 +16,7 @@ static bool sensor_needed(const struct power_in *in)
 void power_plan(const struct power_in *in, struct power_plan *out)
 {
 	out->sensor_on = sensor_needed(in);
-	out->adv_fast = in->around_alarm || in->ringing || in->uptime_s < POWER_FAST_AFTER_EVENT_S ||
+	out->adv_fast = in->around_alarm || in->ringing || in->clock_unknown || in->uptime_s < POWER_FAST_AFTER_EVENT_S ||
 			in->since_undock_s < POWER_FAST_AFTER_EVENT_S ||
 			in->since_flag_s < POWER_FAST_FLAG_S;
 	out->battery_every_epochs = (in->connected || in->docked) ? 1 : POWER_BATTERY_IDLE_EPOCHS;
