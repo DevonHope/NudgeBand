@@ -87,6 +87,22 @@ fun AlarmScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
 
     val changed = reference == null || draft != reference || nightChanged
 
+    val ringToday by vm.ringToday.collectAsStateWithLifecycle()
+    ringToday?.let { q ->
+        AlertDialog(
+            onDismissRequest = { vm.answerRingToday(false) },
+            title = { Text("Ring again today?") },
+            text = {
+                Text(
+                    "You were already woken today, so the new time starts tomorrow. " +
+                        "Should the band also ring today at ${formatTime(q.hour, q.minute)}?",
+                )
+            },
+            confirmButton = { TextButton(onClick = { vm.answerRingToday(true) }) { Text("Ring today too") } },
+            dismissButton = { TextButton(onClick = { vm.answerRingToday(false) }) { Text("From tomorrow") } },
+        )
+    }
+
     Column(modifier.fillMaxSize()) {
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),

@@ -476,12 +476,16 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * After a wake (band DONE) the band won't ring the regular alarm again that day, so a stale
-     * copy can't re-ring. When the user really moves the time to later today, the app sets a
-     * one-off for it, which the band does ring. Only when the time changed, and only if no other
-     * one-off is waiting.
+     * After a wake (band DONE) the band won't ring the regular alarm again that day. When the
+     * user moves the regular time to later today, ask (don't assume) whether it should also ring
+     * today; only "yes" writes a one-off, dated today, so it is gone tomorrow either way.
      */
-    private suspend fun oneOffForLaterToday(c: BandConnection, before: AlarmConfig?, config: AlarmConfig): String {
+    data class RingTodayQuestion(val hour: Int, val minute: Int, val smartWake: Boolean)
+
+    private val _ringToday = MutableStateFlow<RingTodayQuestion?>(null)
+    val ringToday: StateFlow<RingTodayQuestion?> = _ringToday
+
+    private fun oneOffForLaterToday(c: BandConnection, before: AlarmConfig?, config: AlarmConfig): String {
         val bandOneOff = c.oneOff.value ?: return ""
         if (c.status.value?.state != BandState.DONE || !config.enabled) return ""
         if (before != null && before.hour == config.hour && before.minute == config.minute) return ""
@@ -491,12 +495,24 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         val today = LocalDate.now(ZoneId.systemDefault())
         val one = OneOffAlarm(set = true, date = today, hour = config.hour, minute = config.minute, smartWake = config.smartWake)
         if (!config.isOnDay(today.dayOfWeek.value) || !one.pending(now, offset)) return ""
-        return try {
+        _ringToday.value = RingTodayQuestion(config.hour, config.minute, config.smartWake)
+        return ". It rings from the next day on."
+    }
+
+    /** Answer to [ringToday]: yes sets a one-off for today at that time. */
+    fun answerRingToday(yes: Boolean) {
+        val q = _ringToday.value ?: return
+        _ringToday.value = null
+        if (!yes) return
+        run(null) {
+            val c = _connection.value
+            val one = OneOffAlarm(
+                set = true, date = LocalDate.now(ZoneId.systemDefault()),
+                hour = q.hour, minute = q.minute, smartWake = q.smartWake,
+            )
             c.writeOneOff(one)
             storeOneOff(c.oneOff.value ?: one, changedInApp = false)
-            ". You were already woken today, so it rings at ${formatTime(config.hour, config.minute)} today as a one-off."
-        } catch (e: Exception) {
-            ". It rings from tomorrow (couldn't set today's one-off: ${e.message ?: e.javaClass.simpleName})."
+            _message.value = "It also rings today at ${formatTime(q.hour, q.minute)} (one-off)."
         }
     }
 
