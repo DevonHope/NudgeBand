@@ -88,6 +88,16 @@ class BandUpdater(private val context: Context) {
         }
     }
 
+    /**
+     * True if the band is running a trial image (the one just sent, not yet confirmed). False if
+     * MCUboot refused the new image (bad signature) or already put the old one back: the band
+     * then runs a permanent image, possibly with the same version number.
+     */
+    suspend fun runningTrial(address: String): Boolean = withSmp(address) { t ->
+        val running = ImageManager(t).list().images?.firstOrNull { it.image == 0 && it.active }
+        running != null && !running.confirmed
+    }
+
     /** Makes the running (trial) image permanent. */
     suspend fun confirm(address: String) = withSmp(address) { ImageManager(it).confirm(null) }
 
