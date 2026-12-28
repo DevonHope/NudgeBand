@@ -46,7 +46,8 @@ PARTS = [
     C("C14", "1uF", "C52923", "+3V3", desc="VREG_VIN"), C("C15", "1uF", "C52923", "+1V1", desc="VREG_VOUT, at pin 45"),
     C("C16", "100nF", "C1525", "+1V1"), C("C17", "100nF", "C1525", "+3V3", desc="flash"),
     C("C22", "100nF", "C1525", "+3V3", desc="ADC_AVDD (pin 43)"),
-    C("C23", "100nF", "C1525", "+3V3", desc="USB_VDD / IOVDD (pins 48, 49)"), C("C24", "100nF", "C1525", "+1V1", desc="DVDD (pin 50)"),
+    C("C23", "100nF", "C160831", "+3V3", fp="Capacitor_SMD:C_0201_0603Metric", desc="USB_VDD / IOVDD (pins 48, 49)"),
+    C("C24", "100nF", "C160831", "+1V1", fp="Capacitor_SMD:C_0201_0603Metric", desc="DVDD (pin 50)"),
     R("R7", "10k", "C25744", "+3V3", "RUN"), R("R8", "10k", "C25744", "+3V3", "QSPI_SS"),
     R("R9", "1k", "C11702", "QSPI_SS", "BOOT"),
     ("SW1", "Switch:SW_Push", "BOOTSEL", "Button_Switch_SMD:SW_SPST_TS-1088-xR020", "C720477", "XKB TS-1088-AR02016",
@@ -61,7 +62,7 @@ PARTS = [
     # The two 5 A low-side driver outputs are totem poles, so OUTA and OUTB are the two legs of a full bridge.
     # PIO drives INA/INB in antiphase with a short dead time; phase shift between them sets the power.
     # INA/INB have internal pull-downs (both legs low = no current at reset); EN is pulled low so nothing runs until firmware says so.
-    R("R20", "0.1", "", "VBUS_F", "VDRV", fp="Resistor_SMD:R_0603_1608Metric", desc="supply current shunt, 1 %, 0603 (10 V/A at ISENSE)"),
+    R("R20", "0.1", "C2442624", "VBUS_F", "VDRV", fp="Resistor_SMD:R_0603_1608Metric", desc="supply current shunt, 1 %, 0603 (10 V/A at ISENSE)"),
     ("U5", "Amplifier_Current:INA180A3", "INA180A3", "Package_TO_SOT_SMD:SOT-23-5", "C122882", "TI INA180A3IDBVR",
      {"1": "ISENSE_RAW", "2": "GND", "3": "VBUS_F", "4": "VDRV", "5": "+3V3"}, [], "high-side current, gain 100"),
     R("R21", "1k", "C11702", "ISENSE_RAW", "ISENSE"), C("C25", "10nF", "C15195", "ISENSE", desc="ADC filter (~16 kHz)"),
@@ -73,8 +74,8 @@ PARTS = [
     C("C29", "100nF", "C1525", "VDRV", desc="at U6 VDD"),
     R("R22", "10k", "C25744", "DRV_EN", "GND", desc="holds the driver off until firmware enables it (EN has an internal pull-up)"),
     # series tank: C30 + C31 (+ C32 trim) with the 26 uH coil, ~400 kHz (tuned for the band's coil at k = 0.45)
-    C("C30", "6.8nF C0G 100V", "", "TX_OUTA", "TX_A", fp=C0805, desc="series tank, C0G only (up to ~25 V peak with no band)"),
-    C("C31", "820pF C0G 100V", "", "TX_OUTA", "TX_A", fp=C0603, desc="series tank: 7.6 nF with 26 uH x (1 - 0.45^2) = 400 kHz"),
+    C("C30", "6.8nF C0G 100V", "C2242682", "TX_OUTA", "TX_A", fp=C0805, desc="series tank, C0G only (up to ~25 V peak with no band)"),
+    C("C31", "820pF C0G 50V", "C107057", "TX_OUTA", "TX_A", fp=C0603, desc="series tank: 7.6 nF with 26 uH x (1 - 0.45^2) = 400 kHz"),
     C("C32", "DNP", "", "TX_OUTA", "TX_A", fp=C0603, desc="tank trim (C0G)"),
     TP("TP5", "COIL A", "TX_A", "transmitter coil lead", fp="TestPoint:TestPoint_Pad_2.0x2.0mm"),
     TP("TP6", "COIL B", "TX_OUTB", "transmitter coil lead", fp="TestPoint:TestPoint_Pad_2.0x2.0mm"),

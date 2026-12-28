@@ -17,5 +17,11 @@ case will be rev I's with these changes once the schematic is approved:
 - **Dock contacts stay.** The contact carrier, spring pins and their windows are unchanged, so the dock still
   flashes, rescues and charges the band.
 
+- **Receiver add-on board** (2026-12-28, dev's choice: [`../receiver`](../receiver)). A 5.5 x 8.5 mm pocket for the
+  5.4 x 8.4 x 0.8 mm board (about 1.6 mm tall with parts) at the antenna end of the cell, band x 100.7-106.1,
+  y 100.7-109.1, clear of the antenna keep-out. The cell's end stop there is thinned to make room.
+- **Wire route.** A 0.6 mm channel along the cover wall from the add-on board, over the cell, to the band board's
+  TP801/TP802 pads above the motor.
+
 Things to watch: the coil edge is 3.7 mm from the chip antenna's keep-out (re-tune the antenna with the coil
 fitted), and the motor sits about 2 mm past the coil edge.

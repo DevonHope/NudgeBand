@@ -33,7 +33,7 @@ def TP(ref, val, net, fp=TP08, desc=""):
     return (ref, "Connector:TestPoint", val, fp, "", "", {"1": net}, [], desc)
 
 
-NRF_NC = ["3", "4", "11", "12", "14", "15", "16", "17", "18", "19", "20", "21", "23", "28", "29", "37", "41", "42"]
+NRF_NC = ["3", "4", "11", "12", "14", "15", "16", "17", "18", "19", "20", "21", "23", "28", "29", "37", "40", "41", "42"]
 PARTS = [
     # ---------------- radio: nRF54L15 (Nordic QFN48 reference circuit, config 1) ----------------
     ("U1", "wakeband:nRF54L10-QFAA", "nRF54L10-QFAA", "wakeband:Nordic_QFN40P600X600X90-48N", "C44800139", "Nordic NRF54L10-QFAA-R7",
@@ -41,7 +41,7 @@ PARTS = [
       "46": "DCC", "45": "DECD", "43": "DECA", "33": "DECA", "34": "XC1", "35": "XC2", "1": "XL1", "2": "XL2",
       "31": "ANT", "32": "GND", "30": "nRESET_IC", "25": "SWDIO", "26": "SWDCLK", "44": "GND", "49": "GND",
       "9": "I2C_SDA", "5": "I2C_SCL", "6": "PMIC_INT", "7": "DOCK_PG", "8": "HAPT_EN", "27": "ACC_INT1", "24": "ACC_INT2",
-      "38": "LED_EN", "39": "CHG_CD", "13": "LS_CTRL", "40": "VRECT_SENSE", },
+      "38": "LED_EN", "39": "CHG_CD", "13": "LS_CTRL", },
      NRF_NC, "BLE SoC (nRF54L05/L15-QFAA fit unchanged); I2C on clock pins P1.08/P1.04, interrupts on P0/P1 (wake-capable); pins chosen for the fan-out"),
     # Nordic QFN48 reference layout v0.8: same designators, footprints and pin order (copied layout)
     L("L1", "4.7uH", "C76799", "DCC", "DECD", fp=NL1608, mpn="TDK MLZ1608M4R7WT000", desc="DC/DC inductor"),
@@ -119,43 +119,22 @@ PARTS = [
      {"1": "VLED", "2": "LED_B", "3": "LED_G", "4": "LED_R"}, [], "RGB status LED"),
     # ---------------- dock contacts and debug ----------------
     ("J601", "Connector_Generic:Conn_01x04", "Dock landing pads", "wakeband:DockLanding_4xB_D1.6mm", "", "",
-     {"1": "DOCK_VIN", "2": "GND", "3": "PAD_SWDCLK", "4": "PAD_SWDIO"}, [], "4 B-side pogo landings: first flash, rescue, wired charging (logs: SEGGER RTT over SWD)"),
-    ("D601", "Device:D_Zener", "ESD5681N07", "Diode_SMD:D_SOD-882", "C240204", "Will Semi ESD5681N07-2/TR", {"1": "DOCK_VIN", "2": "GND"}, [], "DOCK_VIN TVS"),
+     {"1": "VIN", "2": "GND", "3": "PAD_SWDCLK", "4": "PAD_SWDIO"}, [], "4 B-side pogo landings: first flash, rescue, wired charging (logs: SEGGER RTT over SWD)"),
+    ("D601", "Device:D_Zener", "ESD5681N07", "Diode_SMD:D_SOD-882", "C240204", "Will Semi ESD5681N07-2/TR", {"1": "VIN", "2": "GND"}, [], "VIN TVS"),
     ("D602", "Device:D_TVS", "TPD1E10B06", "Package_SON:Texas_DPY0002A_0.6x1mm_P0.65mm", "C48260", "TI TPD1E10B06DPYR", {"1": "PAD_SWDCLK", "2": "GND"}, [], "ESD"),
     ("D603", "Device:D_TVS", "TPD1E10B06", "Package_SON:Texas_DPY0002A_0.6x1mm_P0.65mm", "C48260", "TI TPD1E10B06DPYR", {"1": "PAD_SWDIO", "2": "GND"}, [], "ESD"),
     R("R601", "100", "C25076", "PAD_SWDCLK", "SWDCLK"), R("R602", "100", "C25076", "PAD_SWDIO", "SWDIO"),
     TP("TP401", "ACC_INT2", "ACC_INT2"), TP("TP701", "nRESET", "nRESET"),  TP("TP705", "PMID", "PMID"), TP("TP706", "VBAT", "VBAT"), TP("TP707", "GND", "GND"),
 ]
-# ---------------- rev J: inductive charging receiver (series-parallel resonant link, ~400 kHz) ----------------
-# Coil (off-board, in the wrist cover under the cell, ferrite between coil and cell) -> parallel C0G tank tuned to ~400 kHz
-# -> Schottky bridge -> VRECT (load-independent voltage from the parallel tank, set by the pad and the coupling)
-# -> 5.0 V LDO (30 V input) -> D804 OR-ing diode -> VIN (BQ25125 IN). The dock pad (DOCK_VIN) is the diode's other input,
-# so neither source can push current into the other, and the bare dock pads stay dead while the band is on the pad.
-RECEIVER = [
-    ("TP801", "Connector:TestPoint", "COIL A", "wakeband:Pad_SMD_1.0x1.5mm", "", "", {"1": "RX_A"}, [], "receiver coil lead"),
-    ("TP802", "Connector:TestPoint", "COIL B", "wakeband:Pad_SMD_1.0x1.5mm", "", "", {"1": "RX_B"}, [], "receiver coil lead"),
-    ("L801", "Device:L", "11.8uH Wurth 760308101219", "", "", "Wurth 760308101219",
-     {"1": "RX_A", "2": "RX_B"}, [], "receiver coil, 15 mm x 0.6 mm, hand-fitted in the wrist cover on a 0.2 mm ferrite sheet (Wurth 354005, cut 16 x 16 mm); not on the board"),
-    C("C801", "10nF C0G", "C3855387", "RX_A", "RX_B", mpn="Murata GRM1555C1E103JE01D", desc="parallel tank, C0G only (sets the resonance)"),
-    C("C802", "3.3nF C0G", "", "RX_A", "RX_B", mpn="Murata GRM1555C1H332JA01D", desc="parallel tank: 10 + 3.3 nF with 11.8 uH = 401 kHz; LCSC number to confirm at order (C0G only)"),
-    C("C803", "DNP", "", "RX_A", "RX_B", desc="tank trim (fit after measuring the coil in the case: C0G, 0.47-2.2 nF)"),
-    ("D801", "Diode:BAT54SW", "BAT54SW", "Package_TO_SOT_SMD:SOT-323_SC-70", "C77325", "JSCJ BAT54SW",
-     {"1": "GND", "2": "VRECT", "3": "RX_A"}, [], "bridge rectifier, leg A"),
-    ("D802", "Diode:BAT54SW", "BAT54SW", "Package_TO_SOT_SMD:SOT-323_SC-70", "C77325", "JSCJ BAT54SW",
-     {"1": "GND", "2": "VRECT", "3": "RX_B"}, [], "bridge rectifier, leg B"),
-    C("C804", "1uF", "C52923", "VRECT", desc="rectifier reservoir (25 V)"),
-    ("D803", "Device:D_Zener", "BZT52C15S", "Diode_SMD:D_SOD-323", "C17283", "JSCJ BZT52C15S",
-     {"1": "VRECT", "2": "GND"}, [], "backstop clamp only (normal VRECT 5.5-8 V); keeps VRECT under the 25 V caps if the pad misbehaves"),
-    ("U801", "wakeband:TPS70950DRV", "TPS70950", "Package_SON:WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm", "C527527", "TI TPS70950DRVR",
-     {"6": "VRECT", "4": "VRECT", "3": "GND", "7": "GND", "1": "WLC_5V"}, ["2", "5"], "5.0 V from VRECT (input to 30 V, 1 uA Iq)"),
-    C("C805", "1uF", "C52923", "VRECT", desc="LDO input"),
-    C("C806", "2.2uF", "C23630", "WLC_5V", fp=C0603, desc="LDO output (TPS709 needs >= 2.2 uF)"),
-    ("D804", "Diode:BAT54CW", "BAT54CW", "Package_TO_SOT_SMD:SOT-323_SC-70", "C77321", "JSCJ BAT54CW",
-     {"1": "WLC_5V", "2": "DOCK_VIN", "3": "VIN"}, [], "OR-ing: pad or dock feeds VIN, never each other; dock pads stay dead on the pad"),
-    R("R801", "1M", "C26083", "VRECT", "VRECT_SENSE", desc="VRECT sense, top (20 V -> 1.8 V)"),
-    R("R802", "100k", "C25741", "VRECT_SENSE", "GND", desc="VRECT sense, bottom; P1.12 = AIN5"),
+# ---------------- rev J: wire pads for the inductive charging receiver add-on (../receiver) ----------------
+# The receiver is its own small board in the wrist cover (dev chose an add-on board, 2026-12-28: the parts side has no
+# room). Its output (5 V LDO behind a Schottky) is wired to these two B-side pads, above the motor where there is
+# 1.4 mm under the board. They sit on VIN and GND, in parallel with the dock's VIN/GND landings. The band is on the
+# dock or on the pad, not both; the receiver's output Schottky keeps the dock's 5 V out of the receiver, and while the
+# band is on the pad its dock contacts carry the receiver's ~4.6 V (current limited by the 150 mA LDO).
+PARTS += [
+    ("TP801", "Connector:TestPoint", "WLC IN", "wakeband:Pad_SMD_0.8x1.2mm", "", "", {"1": "VIN"}, [], "receiver add-on VOUT wire (B side)"),
+    ("TP802", "Connector:TestPoint", "WLC GND", "wakeband:Pad_SMD_0.8x1.2mm", "", "", {"1": "GND"}, [], "receiver add-on GND wire (B side)"),
 ]
-PARTS += RECEIVER
-FLAGS = ["VIN", "GND", "VBAT", "DECD", "DECA", "REG", "VSYS", "VRECT", "DOCK_VIN"]
-DNP = {"C14", "C15", "C803"}
-OFFBOARD = {"L801"}
+FLAGS = ["VIN", "GND", "VBAT", "DECD", "DECA", "REG", "VSYS"]
+DNP = {"C14", "C15"}

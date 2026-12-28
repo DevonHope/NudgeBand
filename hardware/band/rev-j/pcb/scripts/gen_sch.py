@@ -84,9 +84,9 @@ for k, net in enumerate(parts.FLAGS):
     body += symbol('power:PWR_FLAG', f'#FLG{k+1:02d}', 'PWR_FLAG', '', X, Y, ['1'])
     body += label(net, X, Y, 0)
 head = (f'(kicad_sch\n\t(version 20260306)\n\t(generator "eeschema")\n\t(generator_version "10.0")\n\t(uuid "{ROOT}")\n\t(paper "A2")\n'
-        '\t(title_block\n\t\t(title "NudgeBand band rev J - rev C plus inductive charging (SCHEMATIC DRAFT, layout not updated)")\n\t\t(date "2026-12-28")\n\t\t(rev "J")\n'
+        '\t(title_block\n\t\t(title "NudgeBand band rev J - rev C + motor driver on PMID + wire pads for the inductive charging receiver")\n\t\t(date "2026-12-28")\n\t\t(rev "J")\n'
         '\t\t(company "NudgeBand")\n\t\t(comment 1 "nRF54L10-QFAA (QFN48 config 1, DC/DC) + BQ25125 (1.8 V buck) + IS31FL3193 + LIS2DW12 + DRV2605L")\n'
-        '\t\t(comment 2 "Generated from scripts/parts.py; dock contacts DOCK_VIN, GND, SWDCLK, SWDIO on B; receiver coil pads J801")\n\t)\n\t(lib_symbols\n')
+        '\t\t(comment 2 "Generated from scripts/parts.py; dock contacts VIN, GND, SWDCLK, SWDIO on B; receiver add-on wire pads TP801/TP802 on B")\n\t)\n\t(lib_symbols\n')
 txt = head + ''.join(embed(k, v) for k, v in lib_blocks.items()) + '\t)\n' + body
 txt += f'\t(sheet_instances\n\t\t(path "/"\n\t\t\t(page "1")\n\t\t)\n\t)\n\t(embedded_fonts no)\n)\n'
 open(OUT, 'w').write(txt)
