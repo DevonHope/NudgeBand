@@ -124,6 +124,11 @@ jobs:
             if grep -qx "$opt=y" "$cfg"; then echo "unexpected: $opt"; exit 1; fi
           done
           if grep -q "Actual EVENT_OVERHEAD_START_US" build/firmware/zephyr/zephyr.elf; then echo "overhead assert still built in"; exit 1; fi
+      # Upstream sysbuild doesn't write a merged hex (nRF Connect SDK does): make it here.
+      - name: Merge MCUboot + signed app into one hex for the dock
+        run: |
+          python "$(west list -f '{abspath}' zephyr)/scripts/build/mergehex.py" -o build/merged.hex \
+            build/mcuboot/zephyr/zephyr.hex build/firmware/zephyr/zephyr.signed.hex
       - name: Sizes
         run: |
           ls -l build/merged.hex build/firmware/zephyr/zephyr.signed.bin build/mcuboot/zephyr/zephyr.bin

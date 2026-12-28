@@ -56,7 +56,8 @@ west build --sysbuild -b nudgeband/nrf54l10/cpuapp nudgeband/firmware -- \
 A band only boots images signed with the key its MCUboot was built with. A band that has the
 project's release bootloader needs release-signed images (from GitHub releases or a manual run
 of the Firmware workflow); a test key like the one above is for a band you flash yourself.
-Outputs: `build/merged.hex` (MCUboot + app, for the dock) and
+Outputs: `build/mcuboot/zephyr/zephyr.hex` + `build/firmware/zephyr/zephyr.signed.hex` (merge them with
+`zephyr/scripts/build/mergehex.py` for the dock, as CI does) and
 `build/firmware/zephyr/zephyr.signed.bin` (the app alone, for a Bluetooth update).
 
 This needs the Zephyr SDK (ARM toolchain) and Zephyr's Python requirements; see Zephyr's
