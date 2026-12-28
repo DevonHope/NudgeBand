@@ -260,12 +260,17 @@ void dfu_init(void)
 	mgmt_callback_register(&reset_hook);
 	mgmt_callback_register(&status_hook);
 	clock_restore();
-	if (boot_is_img_confirmed()) {
-		LOG_INF("firmware %s, confirmed", APP_VERSION_STRING);
-	} else {
-		/* Test boot after an update: the app confirms it once it has reconnected. A restart
-		 * before that brings the previous firmware back. */
+	/*
+	 * Trial or not comes from MCUboot's swap state, not boot_is_img_confirmed(): after a dock
+	 * flash slot 0 has no MCUboot trailer, so that flag reads "not confirmed" although MCUboot
+	 * treats the image as permanent and MCUmgr lists it as confirmed. A trial boot after a
+	 * Bluetooth update is swap type REVERT: the app confirms it, or the next restart reverts.
+	 */
+	if (mcuboot_swap_type() == BOOT_SWAP_TYPE_REVERT) {
 		LOG_WRN("firmware %s on trial: waiting for the app to confirm it", APP_VERSION_STRING);
+	} else {
+		LOG_INF("firmware %s, permanent%s", APP_VERSION_STRING,
+			boot_is_img_confirmed() ? "" : " (dock flash, no MCUboot trailer)");
 	}
 }
 
