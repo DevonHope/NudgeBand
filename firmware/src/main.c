@@ -165,6 +165,14 @@ static void rearm_locked(void)
 	LOG_INF("next alarm at %u (UTC), window %u min", next_alarm_utc, window_s_locked() / 60);
 }
 
+/* Why the band last restarted (enum nb_reset_kind), logged with the next night (log_reset_cause). */
+static uint8_t boot_reset_kind = NB_RESET_POWER;
+static bool restart_pending = true;
+static uint32_t night_epochs; /* epochs logged in tonight's night */
+
+/* Battery level in the night log every 4 h (with night start: 3-4 events a night of the 16). */
+#define BATTERY_EVENT_EPOCHS 480
+
 /* Tonight's tracking starts: fresh smart-wake history and a new night in the sleep log. */
 static void open_night_locked(uint32_t now, enum night_reason why)
 {
@@ -175,10 +183,18 @@ static void open_night_locked(uint32_t now, enum night_reason why)
 	cfg.window_s = window_s_locked();
 	smartwake_arm(&sw, &cfg, next_alarm_utc);
 	night_open = true;
+	night_epochs = 0;
 	state = NB_STATE_TRACKING;
 	sleeplog_store_begin(now - EPOCH_S); /* the epoch that just ended is the first one */
 	tunelog_begin(&tune, now - EPOCH_S);
 	sleeplog_store_event(now, NB_EV_NIGHT_STARTED, (uint8_t)why);
+	/* fw 0.12: a restart since the last night (flat battery, crash, update) and the battery level
+	 * go in the night's log, so the phone keeps a record (nothing else on the band does). */
+	if (restart_pending) {
+		sleeplog_store_event(now, NB_EV_RESTARTED, boot_reset_kind);
+		restart_pending = false;
+	}
+	sleeplog_store_event(now, NB_EV_BATTERY, pmic_battery_pct());
 	LOG_INF("night started (reason %d)", why);
 }
 
@@ -710,6 +726,9 @@ static void end_of_epoch(uint16_t activity, uint32_t active, uint32_t max_step, 
 	}
 	if (night_open) {
 		sleeplog_store_epoch(activity);
+		if (++night_epochs % BATTERY_EVENT_EPOCHS == 0) {
+			sleeplog_store_event(now, NB_EV_BATTERY, pmic_battery_pct());
+		}
 		tunelog_add(&tune, active, max_step, tunelog_temp_due(&tune) ? temp : NB_TUNE_TEMP_NONE);
 	}
 	r = (now && night_open) ? smartwake_feed(&sw, now, activity) : SMARTWAKE_NONE;
@@ -805,6 +824,13 @@ static void log_reset_cause(void)
 			LOG_WRN("Reset cause: 0x%x includes %s", cause, names[i].name);
 		}
 	}
+	boot_reset_kind = (cause & RESET_PIN)                      ? NB_RESET_PIN
+			  : (cause & RESET_SOFTWARE)                 ? NB_RESET_SOFTWARE
+			  : (cause & RESET_WATCHDOG)                 ? NB_RESET_WATCHDOG
+			  : (cause & RESET_CPU_LOCKUP)               ? NB_RESET_LOCKUP
+			  : (cause & RESET_DEBUG)                    ? NB_RESET_DEBUGGER
+			  : (cause & ~(RESET_POR | RESET_BROWNOUT)) ? NB_RESET_OTHER
+								     : NB_RESET_POWER;
 	(void)hwinfo_clear_reset_cause(); /* so the next boot shows only its own cause */
 }
 

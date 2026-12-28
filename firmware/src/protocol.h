@@ -186,6 +186,20 @@ enum nb_log_event_code {
 	NB_EV_UNDOCKED = 6,
 	NB_EV_EXACT_ALARM = 7,
 	NB_EV_NIGHT_STARTED = 8, /* arg: 1 at the set time, 2 after undocking, 3 automatic */
+	/* 9 is NB_EV_ALARM_CHANGED (fw 0.11, PR 43) */
+	NB_EV_BATTERY = 10,   /* fw 0.12: arg battery % (255 unknown); at night start, then every 4 h */
+	NB_EV_RESTARTED = 11, /* fw 0.12: the band restarted since the last night; arg NB_RESET_* */
+};
+
+/* NB_EV_RESTARTED arguments: why the band last restarted (first match in this order). */
+enum nb_reset_kind {
+	NB_RESET_POWER = 0,    /* power-on or brown-out (no bit set: battery ran flat or was connected) */
+	NB_RESET_PIN = 1,
+	NB_RESET_SOFTWARE = 2, /* includes a firmware update */
+	NB_RESET_WATCHDOG = 3,
+	NB_RESET_LOCKUP = 4,   /* CPU lockup (a crash) */
+	NB_RESET_DEBUGGER = 5,
+	NB_RESET_OTHER = 6,
 };
 
 /* How the latest night was measured (one per LOG_READ with tuning). */

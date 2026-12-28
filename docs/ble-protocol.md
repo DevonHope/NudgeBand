@@ -253,7 +253,7 @@ N fits the MTU: N = (MTU - 3 - 9) / 2, so 5 at the default MTU of 23 and 117 at 
 | 0 | u8 | type = 2 |
 | 1 | u16 | sequence |
 | 3 | u32 | UTC |
-| 7 | u8 | event: 1 window started, 2 woke in light sleep, 3 woke at window end, 4 dismissed, 5 docked, 6 undocked, 7 exact alarm, 8 night started (fw 0.10+; argument 1 at the set time, 2 after undocking, 3 automatic) |
+| 7 | u8 | event: 1 window started, 2 woke in light sleep, 3 woke at window end, 4 dismissed, 5 docked, 6 undocked, 7 exact alarm, 8 night started (fw 0.10+; argument 1 at the set time, 2 after undocking, 3 automatic), 9 alarm changed (fw 0.11+), 10 battery (fw 0.12+; argument battery %, 255 unknown; at night start and every 4 h), 11 restarted (fw 0.12+; the band restarted since the last night; argument 0 power-on or brown-out, 1 reset pin, 2 software, 3 watchdog, 4 CPU lockup, 5 debugger, 6 other) |
 | 8 | u8 | argument (event specific, 0 if unused) |
 
 **END (`0x03`)**
