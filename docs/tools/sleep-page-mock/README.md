@@ -2,7 +2,7 @@
 
 HTML mock of the app's Sleep page, used to draw `docs/images/sleep-page-preview.png` from made-up nights.
 
-    python3 make_fake_nights.py        # writes fake.json (needs the prototype analyser, see the script's path)
+    python3 make_fake_nights.py <folder with the prototype algo2.py>   # writes fake.json
     python3 cycle.py fake.json         # cycle length the profile would show
     node shot.js fake.json 7 out.png 2 <cycle minutes>
 
