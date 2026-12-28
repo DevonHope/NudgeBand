@@ -19,6 +19,7 @@ target_sources(app PRIVATE
 	src/pmic.c
 	src/ble.c
 	src/sleeplog_store.c
+	src/dfu.c
 	# hardware-independent, also built by tests/host
 	src/activity.c
 	src/smartwake.c
@@ -30,4 +31,5 @@ target_sources(app PRIVATE
 	src/movestop.c
 	src/sleeplog.c
 	src/tunelog.c
+	src/dfu_guard.c
 )

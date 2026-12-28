@@ -11,6 +11,9 @@ on:
       - ".github/workflows/firmware.yml"
   workflow_dispatch:
   workflow_call: # used by release.yml
+    secrets:
+      MCUBOOT_SIGNING_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -72,20 +75,82 @@ jobs:
         run: |
           pip install "cmake>=3.20,<4"
           cmake --version
-      - name: Build
-        run: west build -b nudgeband/nrf54l10/cpuapp nudgeband/firmware -d build
+      # Signing (fw 0.13+, docs/firmware-updates.md). A band's MCUboot boots only images signed
+      # with its own key. Release tags and manual runs use the project key (repo secret
+      # MCUBOOT_SIGNING_KEY); every other build gets a throwaway key made here, so a pull request
+      # can never produce an image a user's band would accept.
+      - name: Signing key
+        id: key
+        env:
+          PROJECT_KEY: ${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && secrets.MCUBOOT_SIGNING_KEY || '' }}
+          WANT_PROJECT_KEY: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          set -euo pipefail
+          mcuboot=$(west list -f '{abspath}' mcuboot)
+          pip install -r "$mcuboot/scripts/requirements.txt"
+          key="$RUNNER_TEMP/nudgeband-signing-key.pem"
+          umask 077
+          if [ -n "$PROJECT_KEY" ]; then
+            printf '%s\n' "$PROJECT_KEY" > "$key"
+            echo "kind=project" >> "$GITHUB_OUTPUT"
+          elif [ "$WANT_PROJECT_KEY" = "true" ]; then
+            echo "::error::Release and manual builds need the MCUBOOT_SIGNING_KEY secret (docs/firmware-updates.md)."
+            exit 1
+          else
+            python "$mcuboot/scripts/imgtool.py" keygen -k "$key" -t ecdsa-p256
+            echo "kind=throwaway" >> "$GITHUB_OUTPUT"
+          fi
+          echo "path=$key" >> "$GITHUB_OUTPUT"
+          # Fingerprint of the public key, to check a band's bootloader against the release key.
+          python "$mcuboot/scripts/imgtool.py" getpub -k "$key" -e pem | sha256sum | cut -c1-16 > "$RUNNER_TEMP/key-id.txt"
+          echo "key id: $(cat "$RUNNER_TEMP/key-id.txt") ($(grep -o 'kind=.*' "$GITHUB_OUTPUT" | tail -n1))"
+      - name: Build (MCUboot + app, sysbuild)
+        env:
+          KEY: ${{ steps.key.outputs.path }}
+        run: west build --sysbuild -b nudgeband/nrf54l10/cpuapp nudgeband/firmware -d build -- "-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"${KEY}\""
+      - name: Delete the key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/nudgeband-signing-key.pem"
       # Kconfig silently drops options whose menu isn't visible: check the ones that matter landed.
       - name: Check key Kconfig options
         run: |
           set -e
-          for opt in "CONFIG_BT_CTLR_ASSERT_OVERHEAD_START is not set" "CONFIG_SOC_FLASH_NRF_RADIO_SYNC_NONE=y" "CONFIG_BT_SMP_ALLOW_UNAUTH_OVERWRITE=y" "CONFIG_BT_KEYS_OVERWRITE_OLDEST=y" "CONFIG_BT_GATT_SERVICE_CHANGED=y"; do
-            grep -qx "# $opt" build/zephyr/.config || grep -qx "$opt" build/zephyr/.config || { echo "missing: $opt"; exit 1; }
+          cfg=build/firmware/zephyr/.config
+          for opt in "CONFIG_BT_CTLR_ASSERT_OVERHEAD_START is not set" "CONFIG_SOC_FLASH_NRF_RADIO_SYNC_NONE=y" "CONFIG_BT_SMP_ALLOW_UNAUTH_OVERWRITE=y" "CONFIG_BT_KEYS_OVERWRITE_OLDEST=y" "CONFIG_BT_GATT_SERVICE_CHANGED=y" "CONFIG_BOOTLOADER_MCUBOOT=y" "CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_ENCRYPT=y" "CONFIG_MCUMGR_GRP_IMG_UPLOAD_CHECK_HOOK=y" "CONFIG_MCUMGR_GRP_OS_RESET_HOOK=y"; do
+            grep -qx "# $opt" "$cfg" || grep -qx "$opt" "$cfg" || { echo "missing: $opt"; exit 1; }
           done
-          if grep -q "Actual EVENT_OVERHEAD_START_US" build/zephyr/zephyr.elf; then echo "overhead assert still built in"; exit 1; fi
+          # Nothing but the image and OS groups over Bluetooth
+          for opt in CONFIG_MCUMGR_GRP_FS CONFIG_MCUMGR_GRP_SHELL CONFIG_MCUMGR_GRP_SETTINGS CONFIG_MCUMGR_GRP_STAT; do
+            if grep -qx "$opt=y" "$cfg"; then echo "unexpected: $opt"; exit 1; fi
+          done
+          if grep -q "Actual EVENT_OVERHEAD_START_US" build/firmware/zephyr/zephyr.elf; then echo "overhead assert still built in"; exit 1; fi
+      - name: Sizes
+        run: |
+          ls -l build/merged.hex build/firmware/zephyr/zephyr.signed.bin build/mcuboot/zephyr/zephyr.bin
+          echo "App image $(stat -c %s build/firmware/zephyr/zephyr.signed.bin) bytes; slot is 456 KiB (466944) less one 4 KiB sector for the swap."
+          test "$(stat -c %s build/firmware/zephyr/zephyr.signed.bin)" -lt 458752
+      - name: Collect files
+        env:
+          KIND: ${{ steps.key.outputs.kind }}
+        run: |
+          set -e
+          mkdir out
+          cp build/merged.hex out/nudgeband-merged.hex           # MCUboot + app: wired flash through the dock
+          cp build/firmware/zephyr/zephyr.signed.bin out/nudgeband-app.signed.bin   # Bluetooth update
+          cp build/firmware/zephyr/zephyr.signed.hex out/nudgeband-app.signed.hex
+          cp build/firmware/zephyr/zephyr.elf out/zephyr.elf
+          cp build/firmware/zephyr/.config out/app.config
+          cp build/mcuboot/zephyr/zephyr.elf out/mcuboot.elf
+          {
+            echo "signing key: $KIND (id $(cat "$RUNNER_TEMP/key-id.txt"))"
+            if [ "$KIND" != "project" ]; then
+              echo "Throwaway key: these files are for checking the build only. A band with the"
+              echo "project bootloader refuses this app image, and flashing nudgeband-merged.hex"
+              echo "would put a bootloader with a key nobody keeps on the band."
+            fi
+          } > out/SIGNING.txt
+          cat out/SIGNING.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: nudgeband-firmware
-          path: |
-            build/zephyr/zephyr.hex
-            build/zephyr/zephyr.elf
-            build/zephyr/.config
+          path: out/

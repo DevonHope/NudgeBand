@@ -47,8 +47,17 @@ mkdir nudgeband-ws && cd nudgeband-ws
 git clone https://github.com/DevonHope/NudgeBand nudgeband
 west init -l nudgeband --mf firmware/west.yml
 west update
-west build -b nudgeband/nrf54l10/cpuapp nudgeband/firmware
+# fw 0.13+: MCUboot + the app, signed (Bluetooth updates, docs/firmware-updates.md)
+python bootloader/mcuboot/scripts/imgtool.py keygen -k ~/nudgeband-test-key.pem -t ecdsa-p256
+west build --sysbuild -b nudgeband/nrf54l10/cpuapp nudgeband/firmware -- \
+  -DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"$HOME/nudgeband-test-key.pem\"
 ```
+
+A band only boots images signed with the key its MCUboot was built with. A band that has the
+project's release bootloader needs release-signed images (from GitHub releases or a manual run
+of the Firmware workflow); a test key like the one above is for a band you flash yourself.
+Outputs: `build/merged.hex` (MCUboot + app, for the dock) and
+`build/firmware/zephyr/zephyr.signed.bin` (the app alone, for a Bluetooth update).
 
 This needs the Zephyr SDK (ARM toolchain) and Zephyr's Python requirements; see Zephyr's
 [Getting Started guide](https://docs.zephyrproject.org/latest/develop/getting_started/index.html).
