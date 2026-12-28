@@ -4,12 +4,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -19,7 +17,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,22 +41,17 @@ fun BandFirmwareCard(vm: BandViewModel, status: BandStatus?) {
     val working = state is BandFirmware.Working
     val block = status?.let { updateBlock(it, alarm, System.currentTimeMillis() / 1000) }
 
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Band firmware " + (status?.let { FirmwareVersion.of(it).let { v -> "${v.major}.${v.minor}" } } ?: ""),
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                TextButton(onClick = { vm.checkBandFirmware() }, enabled = !working && status != null) {
-                    Text("Check for updates")
-                }
-            }
+    PageCard {
+        SectionTitle(
+            "Band firmware",
+            note = status?.let { FirmwareVersion.of(it).let { v -> "${v.major}.${v.minor}" } },
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             when (val s = state) {
-                is BandFirmware.Checking -> Text("Checking...", style = MaterialTheme.typography.bodySmall)
-                is BandFirmware.UpToDate -> Text("The band has the newest firmware.", style = MaterialTheme.typography.bodySmall)
+                is BandFirmware.Checking -> Text("Checking...", style = MaterialTheme.typography.bodyMedium)
+                is BandFirmware.UpToDate -> Text("The band has the newest firmware.", style = MaterialTheme.typography.bodyMedium)
                 is BandFirmware.Available -> {
+                    Pill("Update available", sleepColors().better, dot = true)
                     Text(
                         "Firmware ${s.version} is available (${s.release.tag})." +
                             if (s.release.preRelease) " This is a test build." else "",
@@ -72,24 +64,27 @@ fun BandFirmwareCard(vm: BandViewModel, status: BandStatus?) {
                 is BandFirmware.Working -> {
                     if (s.percent != null) {
                         LinearProgressIndicator(progress = { s.percent / 100f }, modifier = Modifier.fillMaxWidth())
-                        Text("${s.stage}... ${s.percent} %", style = MaterialTheme.typography.bodySmall)
+                        Text("${s.stage}... ${s.percent} %", style = MaterialTheme.typography.bodyMedium)
                     } else {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text("${s.stage}...", style = MaterialTheme.typography.bodySmall)
+                        Text("${s.stage}...", style = MaterialTheme.typography.bodyMedium)
                     }
-                    Text("Keep the phone near the band and the app open.", style = MaterialTheme.typography.bodySmall)
+                    Note("Keep the phone near the band and the app open.")
                 }
                 is BandFirmware.Done -> Text(
                     "Updated to ${s.version}. The band kept its alarm, pairing and nights.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                is BandFirmware.Failed -> Text(s.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                is BandFirmware.Failed -> Text(s.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 BandFirmware.Idle -> Unit
             }
             if (block != null && !working) {
-                Text(block.message, style = MaterialTheme.typography.bodySmall)
+                Note(block.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (!working) {
+        }
+        if (!working) {
+            ButtonRow {
+                OutlinedButton(onClick = { vm.checkBandFirmware() }, enabled = status != null) { Text("Check for updates") }
                 TextButton(onClick = { confirmFile = true }, enabled = block == null) { Text("Update from a file...") }
             }
         }
@@ -107,7 +102,7 @@ fun BandFirmwareCard(vm: BandViewModel, status: BandStatus?) {
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                Button(onClick = {
                     confirmFile = false
                     picker.launch(arrayOf("application/octet-stream", "*/*"))
                 }) { Text("Choose file") }

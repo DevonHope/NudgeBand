@@ -7,12 +7,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,13 +42,16 @@ fun UpdateBanner(vm: BandViewModel) {
     }
     Card(
         Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("App update: ${release.tag}", style = MaterialTheme.typography.titleMedium)
+            Pill("App update", sleepColors().better, dot = true)
+            Text(release.tag, style = MaterialTheme.typography.titleLarge)
             Text(
                 "You have ${vm.updater.currentVersion}." + if (release.preRelease) " This is a test (pre-release) build." else "",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             val context = LocalContext.current
             when (s) {
@@ -82,30 +85,32 @@ fun AppVersionCard(vm: BandViewModel) {
     val state by vm.updater.state.collectAsStateWithLifecycle()
     var pre by remember { mutableStateOf(vm.updater.includePreReleases) }
     val context = LocalContext.current
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("App ${vm.updater.currentVersion}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = vm::checkForUpdates, enabled = state !is State.Checking && state !is State.Downloading) {
-                    Text("Check for updates")
-                }
+    PageCard {
+        SectionTitle("App", note = vm.updater.currentVersion)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                when (val st = state) {
+                    is State.Checking -> "Checking..."
+                    is State.UpToDate -> "You have the newest version."
+                    is State.Failed -> st.message
+                    else -> "Updates come from the project's releases."
+                },
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (state is State.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            )
+            TextButton(onClick = vm::checkForUpdates, enabled = state !is State.Checking && state !is State.Downloading) {
+                Text("Check for updates")
             }
-            when (val s = state) {
-                is State.Checking -> Text("Checking...", style = MaterialTheme.typography.bodySmall)
-                is State.UpToDate -> Text("You have the newest version.", style = MaterialTheme.typography.bodySmall)
-                is State.Failed -> Text(s.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                else -> Unit
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Include test builds", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = pre, onCheckedChange = {
-                    pre = it
-                    vm.updater.includePreReleases = it
-                })
-            }
-            TextButton(onClick = {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdater.RELEASES_PAGE)))
-            }) { Text("All releases") }
         }
+        RowDivider()
+        SwitchRow("Include test builds", checked = pre, onCheckedChange = {
+            pre = it
+            vm.updater.includePreReleases = it
+        })
+        RowDivider()
+        TextButton(onClick = {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdater.RELEASES_PAGE)))
+        }) { Text("All releases") }
     }
 }
