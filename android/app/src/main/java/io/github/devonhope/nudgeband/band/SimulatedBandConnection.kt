@@ -145,6 +145,7 @@ class SimulatedBandConnection : BandConnection {
         val result = band.write(NudgeUuids.ALARM, config.encode())
         if (result != MockBand.Att.OK) throw BandException("Band refused the alarm (error 0x%02x)".format(result))
         _alarm.value = config
+        _status.value = band.status() // like the real band: Status is read back after the write
     }
 
     override suspend fun writeNight(config: NightConfig) {
