@@ -38,7 +38,6 @@ import io.github.devonhope.nudgeband.update.FirmwareVersion
 import io.github.devonhope.nudgeband.update.ReleaseInfo
 import io.github.devonhope.nudgeband.update.pickFirmware
 import io.github.devonhope.nudgeband.update.updateBlock
-import android.net.Uri
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
