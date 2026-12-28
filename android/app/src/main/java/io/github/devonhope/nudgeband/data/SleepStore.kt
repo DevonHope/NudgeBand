@@ -10,7 +10,7 @@ import java.io.File
  * Keeps every downloaded epoch and event on the phone, so past nights survive after the band
  * clears its flash. Plain text, one line each: `E,utc,activity` or `V,utc,kind,arg`.
  */
-class SleepStore(private val file: File) {
+class SleepStore(val file: File) {
     @Synchronized
     fun load(): SleepLog {
         if (!file.exists()) return SleepLog(EPOCH_SECONDS, emptyList(), emptyList())
