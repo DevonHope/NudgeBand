@@ -20,12 +20,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,7 +37,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -104,13 +100,11 @@ fun SleepScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Sleep", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+            PageHeader("Sleep") {
                 OutlinedButton(
                     onClick = { exportLauncher.launch("nudgeband-sleep-${LocalDate.now()}.zip") },
                     enabled = history.epochs.isNotEmpty() && !busy,
                 ) { Text("Export") }
-                Spacer(Modifier.width(8.dp))
                 Button(onClick = vm::syncLog, enabled = link is LinkState.Connected && !busy) { Text("Sync") }
             }
         }
@@ -162,32 +156,6 @@ fun SleepScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
             TextButton(onClick = vm::clearHistory) { Text("Delete history on this phone") }
             Spacer(Modifier.height(16.dp))
         }
-    }
-}
-
-@Composable
-private fun SectionTitle(title: String, note: String? = null) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
-        Text(
-            title.uppercase(),
-            Modifier.weight(1f),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (note != null) {
-            Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
-        }
-    }
-}
-
-@Composable
-private fun PageCard(content: @Composable () -> Unit) {
-    Card(
-        Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    ) {
-        Column(Modifier.padding(16.dp)) { content() }
     }
 }
 
@@ -349,16 +317,7 @@ private fun HeadlineCard(a: NightAnalysis, wake: WakeSummary, profile: SleepProf
         )
         Spacer(Modifier.height(12.dp))
         val (title, detail) = wakeWords(wake)
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = RoundedCornerShape(14.dp)) {
-            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(10.dp).background(if (wake.kind == WakeKind.NONE) c.offWrist else c.wake, CircleShape))
-                Spacer(Modifier.width(10.dp))
-                Column {
-                    Text(title, style = MaterialTheme.typography.bodyMedium)
-                    Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
+        DotLine(title, detail, if (wake.kind == WakeKind.NONE) c.offWrist else c.wake)
     }
 }
 
@@ -371,13 +330,6 @@ private fun wakeWords(w: WakeSummary): Pair<String, String> {
         WakeKind.STOPPED -> "Stopped at $at" to "You stopped the alarm"
         WakeKind.EXACT -> "Alarm at $at" to "Exact alarm, no smart window"
         WakeKind.NONE -> "Night ended early" to "No wake-up recorded, so the times are a best guess"
-    }
-}
-
-@Composable
-private fun Pill(text: String, color: Color) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = RoundedCornerShape(12.dp)) {
-        Text(text, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium, color = color)
     }
 }
 
@@ -556,21 +508,6 @@ private fun NightTiles(a: NightAnalysis, profile: SleepProfile?) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { (label, value, hint) -> Tile(label, value, hint, Modifier.weight(1f)) }
             }
-        }
-    }
-}
-
-@Composable
-private fun Tile(label: String, value: String, hint: String, modifier: Modifier) {
-    Card(
-        modifier,
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.titleLarge)
-            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, minLines = 2)
         }
     }
 }

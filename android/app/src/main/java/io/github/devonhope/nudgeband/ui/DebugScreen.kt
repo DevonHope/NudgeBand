@@ -11,10 +11,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -41,9 +39,9 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val X_COLOR = Color(0xFFE5484D)
-private val Y_COLOR = Color(0xFF30A46C)
-private val Z_COLOR = Color(0xFF3E63DD)
+private val X_COLOR = Color(0xFFFF8A80)
+private val Y_COLOR = Color(0xFF8FE3B0)
+private val Z_COLOR = Color(0xFF9DB7FF)
 
 /** Debug & Test tab: live accelerometer and a quick end-to-end alarm test. */
 @Composable
@@ -60,12 +58,18 @@ fun DebugScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
     }
 
     Column(
-        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Debug & Test", style = MaterialTheme.typography.headlineSmall)
+        PageHeader("Test")
         if (!connected) {
-            Text("Connect to a band on the Band tab first.")
+            PageCard {
+                Text(
+                    "Connect to a band on the Band tab first.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             return@Column
         }
         AlarmTestCard(vm) // first, so Stop is on screen without scrolling
@@ -77,30 +81,34 @@ fun DebugScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
 private fun MotionCard(vm: BandViewModel, supported: Boolean) {
     val samples by vm.motionSamples.collectAsStateWithLifecycle()
     val on by vm.motionOn.collectAsStateWithLifecycle()
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Accelerometer", style = MaterialTheme.typography.titleMedium)
+    PageCard {
+        SectionTitle("Accelerometer", note = if (supported) "live" else null)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!supported) {
-                Text("Live readings need band firmware 0.9 or newer.")
+                Text("Live readings need band firmware 0.9 or newer.", style = MaterialTheme.typography.bodyMedium)
                 return@Column
             }
             val last = samples.lastOrNull()
             if (last == null) {
-                Text(if (on) "Waiting for readings..." else "Starting...")
+                Text(
+                    if (on) "Waiting for readings..." else "Starting...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                     Reading("X", last.x, X_COLOR)
                     Reading("Y", last.y, Y_COLOR)
                     Reading("Z", last.z, Z_COLOR)
                 }
-                InfoRow("Total", "${last.magnitude.roundToInt()} mg")
-                InfoRow("Movement", "${movement(samples)} mg")
-                MotionChart(samples, Modifier.fillMaxWidth().height(160.dp))
-                Text(
+                MotionChart(samples, Modifier.fillMaxWidth().height(150.dp))
+                ValueRow("Total", "${last.magnitude.roundToInt()} mg")
+                RowDivider()
+                ValueRow("Movement", "${movement(samples)} mg")
+                Note(
                     "In milli-g: about 1000 mg is gravity, so a still band shows ~1000 total. " +
                         "Shake or turn the band and the lines should follow at once. " +
                         "Movement is the change between readings, the same idea the band uses to score sleep.",
-                    style = MaterialTheme.typography.bodySmall,
                 )
             }
         }
@@ -166,9 +174,10 @@ private fun AlarmTestCard(vm: BandViewModel) {
     val waking = state == BandState.WAKING || state == BandState.WAITING_TO_REPEAT
     LaunchedEffect(waking) { if (waking) firesAt = 0L }
 
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Alarm test", style = MaterialTheme.typography.titleMedium)
+    val c = sleepColors()
+    PageCard {
+        SectionTitle("Alarm test", note = "uses your saved buzz")
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // Fixed layout (device test 2026-12-09): nothing is inserted or removed while a test
             // runs, so the buttons never move under a finger, and Stop sits at the top.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -182,10 +191,7 @@ private fun AlarmTestCard(vm: BandViewModel) {
                 ) { Text("Test alarm") }
                 Button(
                     onClick = { firesAt = 0L; vm.dismiss() },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.wake, contentColor = STOP_TEXT),
                 ) { Text("Stop alarm") }
             }
             Text(
@@ -196,29 +202,28 @@ private fun AlarmTestCard(vm: BandViewModel) {
                 },
                 style = MaterialTheme.typography.titleMedium,
             )
-            Text("Start in $delaySeconds s")
-            Slider(
-                value = delaySeconds.toFloat(),
-                onValueChange = { delaySeconds = it.roundToInt() },
-                valueRange = 0f..60f,
-                steps = 11,
-            )
-            Text(
+            SliderRow(
+                "Start in", "$delaySeconds s", delaySeconds.toFloat(), 0f..60f, steps = 11,
+            ) { delaySeconds = it.roundToInt() }
+            Note(
                 "Runs the band's real wake-up with your saved alarm settings: the ramp, the buzz and " +
                     "the repeats. Your saved alarm time doesn't change. Stop it here or on the band.",
-                style = MaterialTheme.typography.bodySmall,
             )
             alarm?.let {
-                InfoRow("Vibration", "${it.pattern.label}, strength ${it.intensity}")
-                InfoRow("Ramp / buzz", "${it.rampSeconds} s / ${it.buzzSeconds} s")
-                InfoRow("Repeats", if (it.maxRepeats == 0) "None" else "${it.maxRepeats} x every ${it.repeatMinutes} min")
+                ValueRow("Vibration", "${it.pattern.label}, strength ${it.intensity}")
+                RowDivider()
+                ValueRow("Ramp / buzz", "${it.rampSeconds} s / ${it.buzzSeconds} s")
+                RowDivider()
+                ValueRow("Repeats", if (it.maxRepeats == 0) "None" else "${it.maxRepeats} x every ${it.repeatMinutes} min")
+                RowDivider()
             }
-            InfoRow(
+            ValueRow(
                 "Last test",
                 status?.takeIf { it.lastWakeReason == WakeReason.TEST_BUZZ }?.let { formatTime(it.lastWakeUtc) } ?: "None yet",
             )
+            RowDivider()
             MotorRow(status?.motorCheck ?: MotorCheck.UNKNOWN)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ButtonRow {
                 OutlinedButton(onClick = { vm.testBuzz(150) }, enabled = !busy) { Text("Quick buzz") }
                 OutlinedButton(onClick = vm::identify, enabled = !busy) { Text("Blink LED") }
             }
@@ -229,9 +234,17 @@ private fun AlarmTestCard(vm: BandViewModel) {
 /** The band checks each buzz with its motion sensor; "not felt" points at the motor or its driver. */
 @Composable
 fun MotorRow(check: MotorCheck) {
-    Text(
-        "Motor: ${check.label}",
-        color = if (check == MotorCheck.NOT_FELT) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-        style = MaterialTheme.typography.bodyMedium,
+    val c = sleepColors()
+    ValueRow(
+        "Motor",
+        check.label,
+        valueColor = when (check) {
+            MotorCheck.NOT_FELT -> c.wake
+            MotorCheck.FELT -> c.better
+            MotorCheck.UNKNOWN -> Color.Unspecified
+        },
     )
 }
+
+/** Dark text on the coral Stop button. */
+private val STOP_TEXT = Color(0xFF3A0D0A)

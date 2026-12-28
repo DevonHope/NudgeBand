@@ -1,17 +1,11 @@
 package io.github.devonhope.nudgeband.ui
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 
-/** Colours for the sleep page: one set for dark themes, one with more contrast for light ones. */
+/** Chart and status colours of the night look (Sleep page charts, status dots, Stop button). */
 data class SleepColors(
     val settled: Color,
     val restless: Color,
@@ -43,46 +37,53 @@ private val SleepDark = SleepColors(
     worse = Color(0xFFFFB199),
 )
 
-private val SleepLight = SleepColors(
-    settled = Color(0xFF3949AB),
-    restless = Color(0xFF7FA0F0),
-    awake = Color(0xFFE09A2E),
-    offWrist = Color(0xFFA0A4B8),
-    wake = Color(0xFFE53935),
-    motion = Color(0xFFC5CAE9),
-    move = Color(0xFF3949AB),
-    lane = Color(0x0F000040),
-    bar = Color(0xFFB3BDEB),
-    barSelected = Color(0xFF3949AB),
-    better = Color(0xFF2E7D4F),
-    worse = Color(0xFFC0532E),
-)
-
+/** The whole app uses the night look (2026-12-28: dev asked for every tab to match the Sleep tab). */
 @Composable
-fun sleepColors(): SleepColors = if (isSystemInDarkTheme()) SleepDark else SleepLight
+fun sleepColors(): SleepColors = SleepDark
 
-private val NightDark = darkColorScheme(
+/**
+ * The Sleep tab's night palette for every screen. Always dark, and no wallpaper (dynamic)
+ * colours, so every tab, dialog and popup looks the same on every phone.
+ */
+private val Night = darkColorScheme(
     primary = Color(0xFF9FB4FF),
+    onPrimary = Color(0xFF1A2050),
+    primaryContainer = Color(0xFF2E3760),
+    onPrimaryContainer = Color(0xFFDCE2FF),
     secondary = Color(0xFFF4D58D),
-    background = Color(0xFF14182B),
-    surface = Color(0xFF14182B),
-    surfaceVariant = Color(0xFF242A47),
-)
-
-private val NightLight = lightColorScheme(
-    primary = Color(0xFF3F51B5),
-    secondary = Color(0xFF8A6D1F),
+    onSecondary = Color(0xFF3A2C05),
+    // Navigation bar pill, selected segments and chips.
+    secondaryContainer = Color(0xFF2E3760),
+    onSecondaryContainer = Color(0xFFC9D6FF),
+    tertiary = Color(0xFF8FE3B0),
+    onTertiary = Color(0xFF0B3520),
+    background = Color(0xFF121528),
+    onBackground = Color(0xFFE7E9F5),
+    surface = Color(0xFF121528),
+    onSurface = Color(0xFFE7E9F5),
+    surfaceVariant = Color(0xFF232945),
+    onSurfaceVariant = Color(0xFFA3A9C6),
+    surfaceTint = Color(0xFF121528),
+    surfaceBright = Color(0xFF2A3052),
+    surfaceDim = Color(0xFF121528),
+    surfaceContainerLowest = Color(0xFF0E1122),
+    surfaceContainerLow = Color(0xFF171B30),
+    surfaceContainer = Color(0xFF1B2038),
+    surfaceContainerHigh = Color(0xFF1F2440),
+    surfaceContainerHighest = Color(0xFF232945),
+    inverseSurface = Color(0xFFE7E9F5),
+    inverseOnSurface = Color(0xFF1B2038),
+    inversePrimary = Color(0xFF3F51B5),
+    outline = Color(0xFF6E7495),
+    outlineVariant = Color(0xFF2A3052),
+    error = Color(0xFFFF8A80),
+    onError = Color(0xFF3A0D0A),
+    errorContainer = Color(0xFF5C1F1A),
+    onErrorContainer = Color(0xFFFFDAD5),
+    scrim = Color(0xFF050710),
 )
 
 @Composable
 fun NudgeTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val scheme = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> NightDark
-        else -> NightLight
-    }
-    MaterialTheme(colorScheme = scheme, content = content)
+    MaterialTheme(colorScheme = Night, content = content)
 }

@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<!-- Look mock of the whole app in the Sleep tab's night style. Made-up data only. -->
+<style>
+:root{--bg:#121528;--card:#1B2038;--card2:#232945;--tx:#E7E9F5;--tx2:#A3A9C6;--tx3:#6E7495;--line:#262C4A;
+--settled:#5B6EF5;--restless:#9DB7FF;--awake:#F2B45C;--wake:#FF8A80;--accent:#9FB4FF;--good:#8FE3B0;--bad:#FFB199;}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#000;font-family:Roboto,"Noto Sans",system-ui,sans-serif;color:var(--tx);-webkit-font-smoothing:antialiased;display:flex;gap:24px;align-items:flex-start;padding:0}
+.phone{width:412px;background:var(--bg);position:relative;display:flex;flex-direction:column}
+.scroll{padding:0 16px 16px}
+.top{display:flex;align-items:center;gap:8px;padding:20px 0 12px}
+.top h1{flex:1;font-size:28px;font-weight:400}
+.btn{border-radius:20px;padding:9px 18px;font-size:14px;font-weight:500;display:inline-block;text-align:center}
+.btn.o{border:1px solid #4A5175;color:var(--accent)}
+.btn.f{background:var(--accent);color:#1A2050}
+.btn.t{color:var(--accent);padding:9px 8px}
+.btn.dis{opacity:.38}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.card{background:var(--card);border-radius:20px;padding:16px;margin-bottom:12px}
+.lbl{font-size:12px;letter-spacing:.4px;color:var(--tx2);text-transform:uppercase;font-weight:500}
+.sec{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
+.sec .r{font-size:12px;color:var(--tx3)}
+.big{font-size:44px;font-weight:300;line-height:1}
+.big small{font-size:22px;color:var(--tx2);margin:0 4px 0 2px}
+.chip{display:inline-block;font-size:12px;padding:4px 10px;border-radius:12px;background:var(--card2);color:var(--tx2);margin-bottom:8px}
+.chip.up{color:var(--good)}.chip.warn{color:var(--awake)}.chip.dn{color:var(--bad)}
+.sub{color:var(--tx2);font-size:14px;margin-top:6px;line-height:1.35}
+.note{font-size:12px;color:var(--tx3);line-height:1.45;margin-top:8px}
+.line{display:flex;gap:10px;align-items:center;margin-top:12px;padding:10px 12px;border-radius:14px;background:var(--card2);font-size:14px}
+.line i{width:10px;height:10px;border-radius:5px;background:var(--wake);flex:none}
+.line i.ok{background:var(--good)}.line i.acc{background:var(--accent)}
+.line span{color:var(--tx2);display:block;font-size:12px;margin-top:1px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.tile{background:var(--card);border-radius:16px;padding:12px 14px}
+.tile .v{font-size:22px;font-weight:400;margin:4px 0 2px}
+.tile .v small{font-size:13px;color:var(--tx2)}
+.tile .h{font-size:12px;color:var(--tx3);min-height:30px}
+.row{display:flex;justify-content:space-between;align-items:center;padding:9px 0;font-size:14px;border-bottom:1px solid var(--line);gap:12px}
+.row:last-child{border:none}
+.row span{color:var(--tx2)}
+.row .d{display:block;font-size:12px;color:var(--tx3);margin-top:2px}
+.sw{width:52px;height:32px;border-radius:16px;background:var(--card2);border:2px solid #4A5175;position:relative;flex:none}
+.sw:after{content:"";position:absolute;width:16px;height:16px;border-radius:8px;background:#6E7495;top:6px;left:6px}
+.sw.on{background:var(--accent);border-color:var(--accent)}
+.sw.on:after{width:24px;height:24px;top:2px;left:22px;background:#1A2050}
+.days{display:flex;gap:6px;margin-top:14px}
+.days b{flex:1;height:40px;border-radius:20px;background:var(--card2);color:var(--tx2);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:500}
+.days b.on{background:var(--accent);color:#1A2050}
+.slider{margin:6px 0 4px;height:20px;position:relative}
+.slider:before{content:"";position:absolute;left:0;right:0;top:8px;height:4px;border-radius:2px;background:var(--card2)}
+.slider u{position:absolute;left:0;top:8px;height:4px;border-radius:2px;background:var(--accent)}
+.slider em{position:absolute;top:0;width:20px;height:20px;border-radius:10px;background:var(--accent);margin-left:-10px}
+.sl{display:flex;justify-content:space-between;font-size:14px;margin-top:10px}.sl span{color:var(--tx2)}
+.seg{display:flex;border:1px solid #4A5175;border-radius:20px;overflow:hidden;margin-top:4px}
+.seg b{flex:1;text-align:center;padding:9px 0;font-size:13px;font-weight:500;color:var(--tx2);border-right:1px solid #4A5175}
+.seg b:last-child{border:none}.seg b.on{background:#2E3760;color:var(--accent)}
+.savebar{display:flex;align-items:center;gap:8px;padding:10px 16px;background:#191D33;border-top:1px solid var(--line)}
+.savebar p{flex:1;font-size:14px;color:var(--tx2)}.savebar p i{display:inline-block;width:8px;height:8px;border-radius:4px;background:var(--awake);margin-right:8px}
+.nav{display:flex;background:#171B30;padding:12px 0 16px;border-top:1px solid var(--line)}
+.nav div{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;color:var(--tx2)}
+.nav div i{width:56px;height:30px;border-radius:15px;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:16px}
+.nav div.on{color:var(--tx)}.nav div.on i{background:#2E3760;color:var(--accent)}
+.battery{display:flex;align-items:center;gap:10px;margin-top:14px}
+.battery .bar{flex:1;height:12px;border-radius:6px;background:var(--card2);overflow:hidden}
+.battery .bar u{display:block;height:100%;background:var(--good);border-radius:6px}
+svg text{font-family:inherit}
+/* dialog */
+.scrim{position:absolute;inset:0;background:rgba(5,7,16,.72);display:flex;align-items:center;justify-content:center;padding:24px}
+.dlg{background:var(--card);border-radius:28px;padding:24px;width:100%}
+.dlg h2{font-size:24px;font-weight:400;margin-bottom:12px}
+.dlg p{font-size:14px;color:var(--tx2);line-height:1.45}
+.dlg .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:22px}
+.stop{background:var(--card);border-radius:32px;padding:28px 24px 16px;width:100%;text-align:center}
+.pulse{width:84px;height:84px;border-radius:42px;margin:0 auto 18px;background:rgba(255,138,128,.14);display:flex;align-items:center;justify-content:center}
+.pulse i{width:44px;height:44px;border-radius:22px;background:rgba(255,138,128,.35);display:flex;align-items:center;justify-content:center}
+.pulse i:after{content:"";width:18px;height:18px;border-radius:9px;background:var(--wake)}
+.stop .time{font-size:56px;font-weight:300;line-height:1}
+.stop h2{font-size:20px;font-weight:400;margin:10px 0 6px}
+.stop p{font-size:14px;color:var(--tx2);line-height:1.45}
+.stopbtn{margin-top:24px;height:72px;border-radius:36px;background:var(--wake);color:#3A0D0A;font-size:22px;font-weight:500;display:flex;align-items:center;justify-content:center}
+.notnow{color:var(--accent);font-size:15px;padding:16px 0 4px}
+</style></head><body>
+
+<!-- ============ BAND ============ -->
+<div class="phone" id="band"><div class="scroll">
+ <div class="top"><h1>NudgeBand</h1></div>
+ <div class="card">
+  <div class="sec"><div class="lbl">Your band</div><div class="btn t" style="padding:0;font-size:13px">Rename</div></div>
+  <span class="chip up">● Connected</span>
+  <div class="big">82<small>%</small></div>
+  <div class="sub">battery, on the dock and charging</div>
+  <div class="battery"><div class="bar"><u style="width:82%"></u></div></div>
+  <div class="line"><i class="acc"></i><div>Next alarm Tue 29 Dec, 7:30 AM<span>Smart wake from 7:00 AM</span></div></div>
+  <div class="btns"><div class="btn f">Test buzz</div><div class="btn o">Blink LED</div><div class="btn o">Stop alarm</div></div>
+ </div>
+ <div class="grid">
+  <div class="tile"><div class="lbl">Now</div><div class="v">On dock</div><div class="h">waiting for tonight</div></div>
+  <div class="tile"><div class="lbl">Last wake</div><div class="v">7:12 AM</div><div class="h">smart wake</div></div>
+  <div class="tile"><div class="lbl">Name</div><div class="v">Pebble</div><div class="h">kept on the band</div></div>
+  <div class="tile"><div class="lbl">Clock</div><div class="v">Synced</div><div class="h">in background 6:02 AM</div></div>
+ </div>
+ <div class="card">
+  <div class="sec"><div class="lbl">Band firmware</div><div class="r">0.13</div></div>
+  <div class="row"><div>The band has the newest firmware.</div></div>
+  <div class="btns" style="margin-top:4px"><div class="btn o">Check for updates</div><div class="btn t">Update from a file…</div></div>
+ </div>
+ <div class="card">
+  <div class="sec"><div class="lbl">App</div><div class="r">0.9.3</div></div>
+  <div class="row"><div>You have the newest version.</div><div class="btn t" style="padding:0">Check</div></div>
+  <div class="row"><div>Include test builds</div><div class="sw"></div></div>
+  <div class="row"><div>All releases</div><span>›</span></div>
+ </div>
+ <div class="card">
+  <div class="row"><div>Use simulated band<span class="d">Try the app before your band is built.</span></div><div class="sw"></div></div>
+  <div class="row"><div style="color:var(--accent)">Disconnect</div></div>
+ </div>
+</div>
+<div class="nav"><div class="on"><i>⌂</i>Band</div><div><i>⏰</i>Alarm</div><div><i>☾</i>Sleep</div><div><i>⚙</i>Test</div></div>
+</div>
+
+<!-- ============ ALARM ============ -->
+<div class="phone" id="alarm"><div class="scroll">
+ <div class="top"><h1>Alarm</h1></div>
+ <div class="card">
+  <div class="sec"><div class="lbl">Regular alarm</div><div class="sw on"></div></div>
+  <div style="display:flex;align-items:flex-end;gap:14px">
+   <div class="big" style="font-size:64px">7:30<small>AM</small></div>
+  </div>
+  <div class="sub">Wakes you in light sleep between 7:00 and 7:30 AM</div>
+  <div class="days"><b class="on">M</b><b class="on">T</b><b class="on">W</b><b class="on">T</b><b class="on">F</b><b>S</b><b>S</b></div>
+  <div class="note">Weekdays. No days picked rings every day.</div>
+  <div class="btns"><div class="btn o">Change time</div><div class="btn o">− 1 min</div><div class="btn o">+ 1 min</div></div>
+ </div>
+ <div class="card">
+  <div class="sec"><div class="lbl">One-off alarm</div><div class="r">replaces that day's alarm</div></div>
+  <div style="font-size:22px">Sat 2 Jan, 9:00 AM</div>
+  <div class="sub">Smart wake in the 30 min before</div>
+  <div class="row" style="margin-top:6px"><div>Smart wake</div><div class="sw on"></div></div>
+  <div class="btns" style="margin-top:4px"><div class="btn o">Change</div><div class="btn t">Cancel it</div></div>
+ </div>
+ <div class="card">
+  <div class="sec"><div class="lbl">Smart wake</div></div>
+  <div class="row"><div>Wait for light sleep<span class="d">inside the window</span></div><div class="sw on"></div></div>
+  <div class="sl"><span>Window</span><b>30 min</b></div>
+  <div class="slider"><u style="width:45%"></u><em style="left:45%"></em></div>
+ </div>
+ <div class="card">
+  <div class="sec"><div class="lbl">Vibration</div></div>
+  <div class="seg"><b>Soft ramp</b><b class="on">Slow pulses</b><b>Heartbeat</b></div>
+  <div class="sl"><span>Strength</span><b>70 %</b></div>
+  <div class="slider"><u style="width:70%"></u><em style="left:70%"></em></div>
+  <div class="sl"><span>Soft start</span><b>20 s</b></div>
+  <div class="slider"><u style="width:33%"></u><em style="left:33%"></em></div>
+ </div>
+</div>
+<div class="savebar"><p><i></i>Unsaved changes</p><div class="btn t">Undo</div><div class="btn f">Save to band</div></div>
+<div class="nav"><div><i>⌂</i>Band</div><div class="on"><i>⏰</i>Alarm</div><div><i>☾</i>Sleep</div><div><i>⚙</i>Test</div></div>
+</div>
+
+<!-- ============ TEST ============ -->
+<div class="phone" id="test"><div class="scroll">
+ <div class="top"><h1>Test</h1></div>
+ <div class="card">
+  <div class="sec"><div class="lbl">Alarm test</div><div class="r">uses your saved buzz</div></div>
+  <span class="chip warn">● Alarm in 7 s</span>
+  <div class="btns" style="margin-top:4px"><div class="btn f dis">Test alarm</div><div class="btn f" style="background:var(--wake);color:#3A0D0A">Stop alarm</div></div>
+  <div class="sl"><span>Start in</span><b>10 s</b></div>
+  <div class="slider"><u style="width:17%"></u><em style="left:17%"></em></div>
+  <div class="row"><span>Vibration</span><div>Slow pulses, strength 180</div></div>
+  <div class="row"><span>Ramp / buzz</span><div>20 s / 30 s</div></div>
+  <div class="row"><span>Repeats</span><div>3 x every 2 min</div></div>
+  <div class="row"><span>Motor</span><div style="color:var(--good)">felt</div></div>
+  <div class="btns"><div class="btn o">Quick buzz</div><div class="btn o">Blink LED</div></div>
+ </div>
+ <div class="card">
+  <div class="sec"><div class="lbl">Accelerometer</div><div class="r">live, 12 per second</div></div>
+  <div style="display:flex;gap:22px">
+   <div><div class="lbl" style="color:#FF8A80">X</div><div style="font-size:22px">-34</div></div>
+   <div><div class="lbl" style="color:#8FE3B0">Y</div><div style="font-size:22px">112</div></div>
+   <div><div class="lbl" style="color:#9DB7FF">Z</div><div style="font-size:22px">992</div></div>
+  </div>
+  <svg width="348" height="150" style="margin-top:12px">
+   <line x1="0" y1="75" x2="348" y2="75" stroke="#2A3052"/><line x1="0" y1="37" x2="348" y2="37" stroke="#2A3052" stroke-dasharray="4 6"/><line x1="0" y1="113" x2="348" y2="113" stroke="#2A3052" stroke-dasharray="4 6"/>
+   <polyline id="px" fill="none" stroke="#FF8A80" stroke-width="2"/><polyline id="py" fill="none" stroke="#8FE3B0" stroke-width="2"/><polyline id="pz" fill="none" stroke="#9DB7FF" stroke-width="2"/>
+  </svg>
+  <div class="row"><span>Total</span><div>999 mg</div></div>
+  <div class="row"><span>Movement</span><div>18 mg</div></div>
+  <div class="note">About 1000 mg is gravity, so a still band shows about 1000 total.</div>
+ </div>
+</div>
+<div class="nav"><div><i>⌂</i>Band</div><div><i>⏰</i>Alarm</div><div><i>☾</i>Sleep</div><div class="on"><i>⚙</i>Test</div></div>
+</div>
+
+<!-- ============ STOP POPUP ============ -->
+<div class="phone" id="stop" style="height:900px"><div class="scroll" style="opacity:.5">
+ <div class="top"><h1>Sleep</h1></div><div class="card" style="height:300px"></div><div class="card" style="height:300px"></div>
+</div>
+ <div class="scrim"><div class="stop">
+  <div class="pulse"><i></i></div>
+  <div class="time">7:24</div>
+  <h2>Alarm is going off</h2>
+  <p>Tap Stop alarm to stop the band buzzing.</p>
+  <div class="stopbtn">Stop alarm</div>
+  <div class="notnow">Not now</div>
+ </div></div>
+</div>
+
+<!-- ============ DIALOG ============ -->
+<div class="phone" id="dialog" style="height:900px"><div class="scroll" style="opacity:.5">
+ <div class="top"><h1>Alarm</h1></div><div class="card" style="height:300px"></div><div class="card" style="height:300px"></div>
+</div>
+ <div class="scrim"><div class="dlg">
+  <div class="lbl" style="margin-bottom:10px">Alarm</div>
+  <h2>Ring again today?</h2>
+  <p>You were already woken today, so the new time starts tomorrow. Should the band also ring today at 11:30 AM?</p>
+  <div class="acts"><div class="btn t">From tomorrow</div><div class="btn f">Ring today too</div></div>
+ </div></div>
+</div>
+
+<script>
+// made-up accelerometer wiggle
+const pts=k=>{let s='';for(let i=0;i<120;i++){const x=i*348/119;const base=[-34,112,992][k];const v=base+Math.sin(i/(6+k*2))*(60+k*20)+(i>70&&i<90?Math.sin(i)*300:0);s+=`${x},${75-v/2000*75} `}return s};
+['px','py','pz'].forEach((id,k)=>document.getElementById(id).setAttribute('points',pts(k)));
+</script>
+</body></html>
