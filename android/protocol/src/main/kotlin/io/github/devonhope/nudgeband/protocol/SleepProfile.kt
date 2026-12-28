@@ -4,23 +4,33 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * What one stored night looked like (docs/sleep-profile.md, section 3). Times are UTC seconds.
+ * What one stored night looked like (docs/sleep-analysis.md). Times are UTC seconds.
  */
 data class NightFacts(
     val startUtc: Long,
-    /** First moment after which 20 minutes stay below the night's light-sleep threshold. */
+    /** Start of the first 20 min of sleep. */
     val onsetUtc: Long?,
-    /** The band's wake event (light sleep, alarm time or dismiss), else the last epoch. */
+    /** The band's wake event (light sleep, alarm time or dismiss), else the end of the last sleep. */
     val wakeUtc: Long,
     val woke: LogEventKind?,
-    /** Median and 90th percentile of activity between onset and wake (mg per epoch). */
+    /** Median and 90th percentile of activity while asleep (mg per epoch). */
     val quietMedian: Int,
     val quiet90: Int,
-    /** Share of worn epochs between onset and wake in the Restless stage (as on the night card). */
+    /** Share of sleep in the Restless stage (as on the night card). */
     val restlessShare: Double,
-    /** Spacing of restless spells, from the activity's autocorrelation; null if unclear. */
+    /** Spacing of restless spells, from the movement's autocorrelation; null if unclear. */
     val cycleMinutes: Int?,
+    /** Minutes asleep (settled + restless) in the sleep period; null if no sleep was found. */
+    val sleptMinutes: Int? = null,
+    val awakeMinutes: Int = 0,
+    val awakenings: Int = 0,
+    val efficiency: Double = 0.0,
+    val movesPerHour: Double = 0.0,
+    val longestSettledMinutes: Int = 0,
+    /** False when the night has no wake event (band stopped overnight): its wake time is not used. */
+    val complete: Boolean = true,
 ) {
+    /** Onset to final wake (the sleep period). */
     val asleepMinutes: Int? get() = onsetUtc?.let { ((wakeUtc - it) / 60).toInt() }
 }
 
@@ -43,6 +53,15 @@ data class SleepProfile(
     val cycleMinutes: Int?,
     val restlessShare: Double,
     val builtAtUtc: Long,
+    /** Typical minutes actually asleep (sleep period minus time awake in it). */
+    val typicalSleptMinutes: Int? = null,
+    /** How much the wake time moves night to night (standard deviation, minutes). */
+    val wakeSpreadMinutes: Int? = null,
+    val typicalAwakeMinutes: Int? = null,
+    val typicalAwakenings: Int? = null,
+    /** Median sleep efficiency (asleep / worn in the sleep period), 0-1. */
+    val efficiency: Double? = null,
+    val movesPerHour: Double? = null,
 ) {
     /** True once there are enough nights to trust it. */
     val ready get() = nightsUsed >= MIN_NIGHTS
@@ -50,7 +69,7 @@ data class SleepProfile(
     /** Plain `key=value` lines, for the app's file. */
     fun encode(): String = buildString {
         fun put(k: String, v: Any?) = append("$k=${v ?: ""}\n")
-        put("version", 1)
+        put("version", 2)
         put("nights", nightsUsed)
         put("onset", typicalOnsetMinute)
         put("wake", typicalWakeMinute)
@@ -61,6 +80,12 @@ data class SleepProfile(
         put("cycle", cycleMinutes)
         put("restless", restlessShare)
         put("built", builtAtUtc)
+        put("slept", typicalSleptMinutes)
+        put("wakespread", wakeSpreadMinutes)
+        put("awake", typicalAwakeMinutes)
+        put("awakenings", typicalAwakenings)
+        put("efficiency", efficiency)
+        put("moves", movesPerHour)
     }
 
     companion object {
@@ -68,19 +93,13 @@ data class SleepProfile(
         const val MAX_NIGHTS = 14
         const val FLOOR_MIN = 150
         const val FLOOR_MAX = 1000
-        private const val ONSET_QUIET_EPOCHS = 40 // 20 min
         private const val CYCLE_MIN_LAG = 120 // 60 min of 30 s epochs
         private const val CYCLE_MAX_LAG = 240 // 120 min
         private const val SMOOTH = 10 // 5 min moving average
 
-        private val WAKE_EVENTS = setOf(
-            LogEventKind.WOKE_LIGHT_SLEEP, LogEventKind.WOKE_WINDOW_END,
-            LogEventKind.DISMISSED, LogEventKind.EXACT_ALARM,
-        )
-
         fun decode(text: String): SleepProfile? = runCatching {
             val m = text.lines().filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
-            if (m["version"] != "1") return null
+            if (m["version"] != "1" && m["version"] != "2") return null
             fun int(k: String) = m[k]?.takeIf { it.isNotEmpty() }?.toInt()
             SleepProfile(
                 nightsUsed = int("nights") ?: 0,
@@ -93,57 +112,39 @@ data class SleepProfile(
                 cycleMinutes = int("cycle"),
                 restlessShare = m["restless"]?.toDoubleOrNull() ?: 0.0,
                 builtAtUtc = m["built"]?.toLongOrNull() ?: 0,
+                typicalSleptMinutes = int("slept"),
+                wakeSpreadMinutes = int("wakespread"),
+                typicalAwakeMinutes = int("awake"),
+                typicalAwakenings = int("awakenings"),
+                efficiency = m["efficiency"]?.toDoubleOrNull(),
+                movesPerHour = m["moves"]?.toDoubleOrNull(),
             )
         }.getOrNull()
 
-        /** Facts for one night (one entry of [SleepLog.nights]). */
+        /** Facts for one night (one entry of [SleepLog.nights]), from [SleepAnalyzer]. */
         fun analyse(night: SleepLog): NightFacts? {
             val epochs = night.epochs
             if (epochs.isEmpty()) return null
-            val activity = epochs.map { it.activity }
-            val stages = SleepScorer.stages(activity)
-
-            val wakeEvent = night.events.firstOrNull { it.kind in WAKE_EVENTS && it.utc >= epochs.first().utc }
-            val wakeUtc = wakeEvent?.utc ?: (epochs.last().utc + night.epochSeconds)
-            val wakeIndex = epochs.indexOfLast { it.utc < wakeUtc }.coerceAtLeast(0)
-
-            // Onset: first epoch from which the next 20 min (data epochs only) stay below the
-            // night's bar. The bar comes from the whole night's median (the band's running one
-            // is still high while you lie awake at the start).
-            val data = activity.filter { it != LogPacket.NO_DATA }.sorted()
-            val bar = maxOf(SleepScorer.MIN_THRESHOLD_MG, SleepScorer.MEDIAN_FACTOR * percentile(data, 50))
-            var onsetIndex: Int? = null
-            for (i in 0..wakeIndex) {
-                var quiet = 0
-                var j = i
-                while (j <= wakeIndex && quiet < ONSET_QUIET_EPOCHS) {
-                    val a = activity[j]
-                    if (a != LogPacket.NO_DATA) {
-                        if (a >= bar) break
-                        quiet++
-                    }
-                    j++
-                }
-                if (quiet >= ONSET_QUIET_EPOCHS) {
-                    onsetIndex = i
-                    break
-                }
-            }
-
-            val from = onsetIndex ?: 0
-            // Worn epochs only; "restless" is the same Restless stage the night card shows.
-            val asleep = (from..wakeIndex).filter { stages[it] != SleepStage.NO_DATA && stages[it] != SleepStage.OFF_WRIST }
-            val values = asleep.map { activity[it] }.sorted()
-            val restless = asleep.count { stages[it] == SleepStage.LIGHT }
+            val a = SleepAnalyzer.analyse(night) ?: return null
+            val period = a.periodStart until a.periodEnd
+            val asleep = period.filter { a.stages[it] == SleepStage.SETTLED || a.stages[it] == SleepStage.RESTLESS }
+            val values = asleep.map { epochs[it].activity }.sorted()
             return NightFacts(
                 startUtc = epochs.first().utc,
-                onsetUtc = onsetIndex?.let { epochs[it].utc },
-                wakeUtc = wakeUtc,
-                woke = wakeEvent?.kind,
+                onsetUtc = a.onsetUtc,
+                wakeUtc = a.finalWakeUtc,
+                woke = a.woke,
                 quietMedian = percentile(values, 50),
                 quiet90 = percentile(values, 90),
-                restlessShare = if (asleep.isEmpty()) 0.0 else restless.toDouble() / asleep.size,
-                cycleMinutes = onsetIndex?.let { cycle(activity.subList(it, wakeIndex + 1), night.epochSeconds) },
+                restlessShare = if (asleep.isEmpty()) 0.0 else a.restlessMinutes.toDouble() / (a.settledMinutes + a.restlessMinutes).coerceAtLeast(1),
+                cycleMinutes = cycle(period.map { a.stages[it] == SleepStage.RESTLESS || a.stages[it] == SleepStage.AWAKE }, night.epochSeconds),
+                sleptMinutes = a.asleepMinutes,
+                awakeMinutes = a.awakeMinutes,
+                awakenings = a.awakenings,
+                efficiency = a.efficiency,
+                movesPerHour = a.movesPerHour,
+                longestSettledMinutes = a.longestSettledMinutes,
+                complete = a.complete,
             )
         }
 
@@ -153,6 +154,8 @@ data class SleepProfile(
          */
         fun build(log: SleepLog, offsetMinutes: Int, nowUtc: Long): SleepProfile {
             val facts = log.nights().takeLast(MAX_NIGHTS).mapNotNull { analyse(it) }
+            // A night that stopped early (no wake event) still counts for movement, not for times.
+            val whole = facts.filter { it.complete }
             fun clock(utc: Long) = Math.floorMod(utc / 60 + offsetMinutes, 1440L).toInt()
             // Bedtimes straddle midnight: measure them from noon so 23:30 and 00:30 are close.
             val onsetsFromNoon = facts.mapNotNull { f -> f.onsetUtc?.let { Math.floorMod(clock(it) - 720, 1440) } }
@@ -161,8 +164,8 @@ data class SleepProfile(
             return SleepProfile(
                 nightsUsed = facts.size,
                 typicalOnsetMinute = median(onsetsFromNoon)?.let { Math.floorMod(it + 720, 1440) },
-                typicalWakeMinute = median(facts.map { clock(it.wakeUtc) }),
-                typicalAsleepMinutes = median(facts.mapNotNull { it.asleepMinutes }),
+                typicalWakeMinute = median(whole.map { clock(it.wakeUtc) }),
+                typicalAsleepMinutes = median(whole.mapNotNull { it.asleepMinutes }),
                 onsetSpreadMinutes = spread(onsetsFromNoon),
                 quietBaseline = median(quietValues) ?: 0,
                 // A floor most quiet epochs stay under: 1.2 x the typical 90th percentile of quiet sleep.
@@ -171,12 +174,22 @@ data class SleepProfile(
                 cycleMinutes = median(facts.mapNotNull { it.cycleMinutes }),
                 restlessShare = if (facts.isEmpty()) 0.0 else facts.map { it.restlessShare }.sorted()[facts.size / 2],
                 builtAtUtc = nowUtc,
+                typicalSleptMinutes = median(whole.mapNotNull { it.sleptMinutes }),
+                wakeSpreadMinutes = spread(whole.map { clock(it.wakeUtc) }),
+                typicalAwakeMinutes = median(whole.map { it.awakeMinutes }),
+                typicalAwakenings = median(whole.map { it.awakenings }),
+                efficiency = whole.map { it.efficiency }.sorted().let { if (it.isEmpty()) null else it[it.size / 2] },
+                movesPerHour = facts.map { it.movesPerHour }.sorted().let { if (it.isEmpty()) null else it[it.size / 2] },
             )
         }
 
-        /** Lag (minutes) of the strongest autocorrelation of smoothed activity at 60-120 min. */
-        internal fun cycle(activity: List<Int>, epochSeconds: Int): Int? {
-            val clean = activity.map { if (it == LogPacket.NO_DATA) 0.0 else it.toDouble() }
+        /**
+         * Lag (minutes, 60-120) of the strongest autocorrelation of the restless/awake signal,
+         * smoothed over 5 min. Null when the rhythm is weak (r < 0.2), which is common: wrist
+         * movement only loosely follows sleep cycles.
+         */
+        internal fun cycle(restless: List<Boolean>, epochSeconds: Int): Int? {
+            val clean = restless.map { if (it) 1.0 else 0.0 }
             if (clean.size < 2 * CYCLE_MAX_LAG) return null
             val smooth = clean.indices.map { i ->
                 val lo = maxOf(0, i - SMOOTH / 2)

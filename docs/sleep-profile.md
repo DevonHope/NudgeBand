@@ -1,5 +1,7 @@
 # Sleep profile (design draft)
 
+The per-night analysis and the measures the app shows are in [sleep-analysis.md](sleep-analysis.md).
+
 Status: step 1 (section 2) is **built in fw 0.10**, with a night-start setting the user asked for
 (Alarm tab: start at a set time and/or when taken off the dock). Step 2 is **built** in part: the
 app downloads each night by itself (background night sync, `docs/ble-protocol.md`) and rebuilds

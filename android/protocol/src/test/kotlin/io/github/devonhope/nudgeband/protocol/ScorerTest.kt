@@ -53,7 +53,7 @@ class ScorerTest {
         // First real night: ~460 worn, then ~250 once the band was off the wrist.
         val a = List(200) { 460 } + List(60) { 250 }
         val st = SleepScorer.stages(a)
-        assertEquals(SleepStage.DEEP, st[100])
+        assertEquals(SleepStage.SETTLED, st[100])
         assertEquals(SleepStage.OFF_WRIST, st[240])
         assertEquals(0, st.subList(0, 185).count { it == SleepStage.OFF_WRIST })
         val s = SleepScorer.summarize(SleepLog(30, a.mapIndexed { i, v -> Epoch(i * 30L, v) }, emptyList()))
