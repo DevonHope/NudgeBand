@@ -70,6 +70,11 @@ fun BandScreen(vm: BandViewModel, modifier: Modifier = Modifier) {
         Text("NudgeBand", style = MaterialTheme.typography.headlineMedium)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         UpdateBanner(vm)
+        // Band firmware: while connected, and through a Bluetooth update (the link drops while the band restarts).
+        val bandFw by vm.bandFirmware.collectAsStateWithLifecycle()
+        if (!connection.isSimulated && (link is LinkState.Connected || bandFw is BandViewModel.BandFirmware.Working)) {
+            BandFirmwareCard(vm, status)
+        }
 
         when (val l = link) {
             is LinkState.Connected -> ConnectedCard(bandName ?: l.name, bandName != null, status, alarm?.enabled == true, vm)

@@ -63,6 +63,10 @@ data class ReleaseInfo(
     val apkUrl: String?,
     /** "sha256:<hex>" from the GitHub API, when it gives one. */
     val apkDigest: String?,
+    /** Band firmware for a Bluetooth update ("nudgeband-band-update-fw0.13.0.bin"), if attached. */
+    val firmwareName: String? = null,
+    val firmwareUrl: String? = null,
+    val firmwareDigest: String? = null,
 )
 
 /**

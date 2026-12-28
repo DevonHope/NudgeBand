@@ -4,6 +4,9 @@
  *   green  charge done (battery full)
  *   red    charger fault (e.g. battery under-voltage or temperature)
  * Off the dock the LED is off (no battery drain).
+ * While an alarm is on but the band has no clock (fw 0.12: after a flat battery), the light
+ * alternates with dim blue every poll (5 s): "open the app so the alarm can ring". No buzz: the
+ * band may be docked by the bed at night, and a buzz could be taken for the alarm.
  *
  * The dock is seen on DOCK_PG (/PG, low while VIN is good), so the light comes on even when the
  * charger doesn't answer on I2C. A /PG edge re-checks after a short debounce (the pogo contact can
@@ -39,6 +42,7 @@ static const struct rgb COLOUR_OFF = {0, 0, 0};
 static const struct rgb COLOUR_CHARGING = {64, 16, 0}; /* amber */
 static const struct rgb COLOUR_DONE = {0, 48, 0};      /* green */
 static const struct rgb COLOUR_FAULT = {64, 0, 0};     /* red */
+static const struct rgb COLOUR_NO_CLOCK = {0, 0, 48};  /* blue, alternating with the above */
 
 static void work_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(work, work_fn);
@@ -106,6 +110,14 @@ static void work_fn(struct k_work *w)
 		first = false;
 	}
 	c = colour_for(s);
+	if (s != PMIC_CHG_UNDOCKED && band_clock_unknown()) {
+		static bool blue;
+
+		blue = !blue;
+		if (blue) {
+			c = COLOUR_NO_CLOCK;
+		}
+	}
 	if (c.r || c.g || c.b) {
 		/* Re-applied each poll: led_set re-checks the LED supply setting on the dock. */
 		(void)led_set(c.r, c.g, c.b);

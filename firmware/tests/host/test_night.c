@@ -214,7 +214,8 @@ static void test_dismiss_in_window(void)
 	CHECK(alarm_reset_due(today, today + 3600u));
 	/* Nothing done yet: normal next alarm. */
 	CHECK(alarm_next_pending_utc(&a, dismiss_at, 0, 0) == today);
-	/* Alarm moved later the same morning after waking (08:30): that one still rings. */
+	/* alarm_next_pending_utc alone would still ring an alarm moved to 08:30 after waking; the band
+	 * now uses alarm_plan_next, which skips the rest of that day (test_oneoff.c). */
 	a.minute = 30;
 	a.hour = 8;
 	CHECK(alarm_next_pending_utc(&a, dismiss_at, 0, today) == BASE + 8u * 3600u + 30u * 60u);

@@ -11,8 +11,9 @@ class AlarmSyncTest {
         assertEquals(AlarmSyncAction.UseBand(seven), decideAlarmSync(six, false, seven, true))
     }
 
-    @Test fun newAlarmFromTheAppWins() {
-        assertEquals(AlarmSyncAction.SendToBand(six), decideAlarmSync(six, true, seven, true))
+    @Test fun unsentAlarmFromTheAppAsksFirst() {
+        // 2026-12-11: a stale pending 07:45 silently replaced the band's alarm. Now the user picks.
+        assertEquals(AlarmSyncAction.Ask(six, seven), decideAlarmSync(six, true, seven, true))
     }
 
     @Test fun bandWithOnlyItsDefaultGetsTheAppsCopy() {

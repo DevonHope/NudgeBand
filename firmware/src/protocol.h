@@ -22,6 +22,7 @@
 #define NB_UUID_NAME     0x0007
 #define NB_UUID_MOTION   0x0008
 #define NB_UUID_NIGHT    0x0009
+#define NB_UUID_ONEOFF   0x000A
 
 /* Motion stream (debug): u8 count, then count x (i16 x, i16 y, i16 z) in mg. */
 #define NB_MOTION_MAX_SAMPLES 3 /* fits the default ATT MTU of 23 */
@@ -76,6 +77,29 @@ struct NB_PACKED nb_night_cfg {
 	uint8_t reserved[2];
 };
 
+/*
+ * One-off alarm (0x000A, fw 0.11+): one alarm on a set local date. It replaces the regular alarm on
+ * that date: the regular alarm doesn't ring that day, before or after it. Ramp, buzz, repeats and
+ * window come from the regular alarm config. The band sets the DONE flag once it has rung (or was
+ * dismissed in its window); it is forgotten once its date has passed. Writing flags 0 cancels it.
+ */
+#define NB_ONEOFF_VERSION     1
+#define NB_ONEOFF_FLAG_SET    0x01 /* a one-off alarm is set */
+#define NB_ONEOFF_FLAG_SMART  0x02 /* smart wake in the regular alarm's window; else exact */
+#define NB_ONEOFF_FLAG_DONE   0x04 /* set by the band: it rang (or was dismissed); app writes 0 */
+#define NB_ONEOFF_MIN_YEAR    2024
+#define NB_ONEOFF_MAX_YEAR    2099
+
+struct NB_PACKED nb_oneoff_cfg {
+	uint8_t version;
+	uint8_t flags;
+	uint16_t year; /* local date */
+	uint8_t month; /* 1-12 */
+	uint8_t day;   /* 1-31, valid for the month */
+	uint8_t hour;  /* local */
+	uint8_t minute;
+};
+
 enum nb_state {
 	NB_STATE_IDLE = 0,
 	NB_STATE_TRACKING = 1,
@@ -98,15 +122,16 @@ enum nb_state {
 
 /*
  * Advertising: manufacturer data (company 0xFFFF, the "no company" test id) "N", flags.
- * Flag bit 0 asks the paired phone to connect and set the time (clock unset or not synced for
- * NB_TIME_SYNC_EVERY_S). Bit 1 (fw 0.10) says a finished night is saved that the phone hasn't read
- * yet, so the app downloads it in the background. The app scans for both.
+ * Flag bit 0 asks the paired phone to connect and set the time: clock unset, not synced for
+ * NB_TIME_SYNC_EVERY_S, or (fw 0.12+) 12 h old in the 2 h before the night starts. Bit 1 (fw 0.10)
+ * says a finished night is saved that the phone hasn't read yet, so the app downloads it in the
+ * background. The app scans for both.
  */
 #define NB_ADV_COMPANY         0xFFFF
 #define NB_ADV_MAGIC           0x4E
 #define NB_ADV_FLAG_TIME_SYNC  0x01
 #define NB_ADV_FLAG_LOG_READY  0x02
-#define NB_TIME_SYNC_EVERY_S   (6u * 3600u)
+#define NB_TIME_SYNC_EVERY_S   (24u * 3600u) /* fw 0.12; was 6 h */
 
 enum nb_wake_reason {
 	NB_WAKE_NONE = 0,
@@ -185,7 +210,26 @@ enum nb_log_event_code {
 	NB_EV_UNDOCKED = 6,
 	NB_EV_EXACT_ALARM = 7,
 	NB_EV_NIGHT_STARTED = 8, /* arg: 1 at the set time, 2 after undocking, 3 automatic */
+	NB_EV_ALARM_CHANGED = 9, /* fw 0.11: arg NB_ALARM_CHANGE_* */
+	NB_EV_BATTERY = 10,   /* fw 0.12: arg battery % (255 unknown); at night start, then every 4 h */
+	NB_EV_RESTARTED = 11, /* fw 0.12: the band restarted since the last night; arg NB_RESET_* */
 };
+
+/* NB_EV_RESTARTED arguments: why the band last restarted (first match in this order). */
+enum nb_reset_kind {
+	NB_RESET_POWER = 0,    /* power-on or brown-out (no bit set: battery ran flat or was connected) */
+	NB_RESET_PIN = 1,
+	NB_RESET_SOFTWARE = 2, /* includes a firmware update */
+	NB_RESET_WATCHDOG = 3,
+	NB_RESET_LOCKUP = 4,   /* CPU lockup (a crash) */
+	NB_RESET_DEBUGGER = 5,
+	NB_RESET_OTHER = 6,
+};
+
+/* NB_EV_ALARM_CHANGED arguments */
+#define NB_ALARM_CHANGE_REGULAR       1 /* the regular alarm config was changed */
+#define NB_ALARM_CHANGE_ONEOFF_SET    2 /* a one-off alarm was set or changed */
+#define NB_ALARM_CHANGE_ONEOFF_CLEARED 3 /* the one-off alarm was cancelled */
 
 /* How the latest night was measured (one per LOG_READ with tuning). */
 struct NB_PACKED nb_log_tune_cfg {
@@ -221,6 +265,7 @@ _Static_assert(sizeof(struct nb_time) == 8, "Time is 8 bytes");
 _Static_assert(sizeof(struct nb_alarm_cfg) == 12, "Alarm config is 12 bytes");
 _Static_assert(sizeof(struct nb_status) == 18, "Status is 18 bytes");
 _Static_assert(sizeof(struct nb_night_cfg) == 8, "Night settings are 8 bytes");
+_Static_assert(sizeof(struct nb_oneoff_cfg) == 8, "One-off alarm is 8 bytes");
 _Static_assert(sizeof(struct nb_log_data_hdr) == 9, "Log DATA header is 9 bytes");
 _Static_assert(sizeof(struct nb_log_event) == 9, "Log EVENT is 9 bytes");
 _Static_assert(sizeof(struct nb_log_end) == 5, "Log END is 5 bytes");
@@ -234,6 +279,12 @@ void nb_alarm_cfg_default(struct nb_alarm_cfg *cfg);
 bool nb_alarm_cfg_valid(const struct nb_alarm_cfg *cfg);
 
 void nb_night_cfg_default(struct nb_night_cfg *cfg);
+
+/* No one-off alarm (version 1, flags 0). */
+void nb_oneoff_cfg_default(struct nb_oneoff_cfg *cfg);
+/* A write from the app: flags 0 (cancel), or SET (+ SMART) with a real date and time. The app may
+ * not write DONE; only the band sets it. */
+bool nb_oneoff_cfg_valid(const struct nb_oneoff_cfg *cfg);
 bool nb_night_cfg_valid(const struct nb_night_cfg *cfg);
 
 /* True if a Time write is plausible: after 2024-01-01, UTC offset -12 h to +14 h, reserved 0. */

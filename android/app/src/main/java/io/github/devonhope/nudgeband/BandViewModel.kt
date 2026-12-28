@@ -21,14 +21,23 @@ import io.github.devonhope.nudgeband.protocol.ControlResult
 import io.github.devonhope.nudgeband.protocol.MotionSample
 import io.github.devonhope.nudgeband.protocol.NightConfig
 import io.github.devonhope.nudgeband.protocol.NightSyncAction
+import io.github.devonhope.nudgeband.protocol.OneOffAlarm
+import io.github.devonhope.nudgeband.protocol.OneOffSyncAction
+import io.github.devonhope.nudgeband.protocol.decideOneOffSync
 import io.github.devonhope.nudgeband.protocol.decideNightSync
 import io.github.devonhope.nudgeband.protocol.BandState
 import io.github.devonhope.nudgeband.protocol.SleepLog
 import io.github.devonhope.nudgeband.protocol.SleepProfile
 import io.github.devonhope.nudgeband.sync.TimeSyncScan
 import io.github.devonhope.nudgeband.ui.formatMinutes
+import io.github.devonhope.nudgeband.ui.formatTime
+import io.github.devonhope.nudgeband.band.BandException
 import io.github.devonhope.nudgeband.update.AppUpdater
+import io.github.devonhope.nudgeband.update.BandUpdater
+import io.github.devonhope.nudgeband.update.FirmwareVersion
 import io.github.devonhope.nudgeband.update.ReleaseInfo
+import io.github.devonhope.nudgeband.update.pickFirmware
+import io.github.devonhope.nudgeband.update.updateBlock
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,6 +52,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.TimeZone
 
 class BandViewModel(app: Application) : AndroidViewModel(app) {
@@ -138,7 +149,7 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
             prefs.edit().putString(KEY_NAME, band.name).putString(KEY_ADDRESS, band.address).apply()
             TimeSyncScan.register(getApplication(), band.address)
         }
-        _message.value = "Connected to ${band.name}" + syncAlarm() + syncNight()
+        _message.value = "Connected to ${band.name}" + syncAlarm() + syncNight() + syncOneOff()
         autoSyncLog()
     }
 
@@ -209,14 +220,14 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     private fun startAutoReconnect() {
         val c = _connection.value
         val address = savedBandAddress
-        if (c.isSimulated || address == null || userDisconnected || !foreground) return
+        if (c.isSimulated || address == null || userDisconnected || !foreground || bandUpdating) return
         if (autoJob?.isActive == true) return
         if (c.link.value is LinkState.Connected || c.link.value is LinkState.Connecting || c.link.value == LinkState.Scanning) return
         autoJob = viewModelScope.launch {
             _autoReconnecting.value = true
             try {
                 var wait = 3_000L
-                while (isActive && foreground && !userDisconnected) {
+                while (isActive && foreground && !userDisconnected && !bandUpdating) {
                     val link = _connection.value.link.value
                     if (link is LinkState.Connected) break
                     if (link !is LinkState.Connecting && link != LinkState.Scanning) {
@@ -279,8 +290,102 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 ". Couldn't send your alarm: ${e.message ?: e.javaClass.simpleName}"
             }
+            is AlarmSyncAction.Ask -> {
+                // Leave the band as it is until the user picks (the dialog in MainActivity).
+                _alarmConflict.value = AlarmConflict(app = action.app, band = action.band)
+                ""
+            }
             AlarmSyncAction.None -> ""
         }
+    }
+
+    /** The app's unsent alarm and the band's differ; the user picks one (null = no question). */
+    data class AlarmConflict(val app: AlarmConfig, val band: AlarmConfig)
+    private val _alarmConflict = MutableStateFlow<AlarmConflict?>(null)
+    val alarmConflict: StateFlow<AlarmConflict?> = _alarmConflict
+
+    /** Answer to [alarmConflict]: send the app's alarm to the band, or keep the band's. */
+    fun resolveAlarmConflict(useApp: Boolean) = run(null) {
+        val conflict = _alarmConflict.value ?: return@run
+        _alarmConflict.value = null
+        val c = _connection.value
+        if (!useApp) {
+            storeAlarm(conflict.band, changedInApp = false)
+            _message.value = "Keeping the alarm set on the band"
+            return@run
+        }
+        if (c.link.value !is LinkState.Connected) {
+            _message.value = "Not connected: your alarm goes to the band next time it connects"
+            _alarmConflict.value = conflict
+            return@run
+        }
+        c.writeAlarm(conflict.app)
+        storeAlarm(conflict.app, changedInApp = false)
+        _message.value = "Sent your alarm to the band"
+    }
+
+    // ---- One-off alarm (firmware 0.11+) ----
+
+    /** The app's copy of the one-off alarm; null until one was set or synced. */
+    private val _savedOneOff = MutableStateFlow(loadSavedOneOff())
+    val savedOneOff: StateFlow<OneOffAlarm?> = _savedOneOff
+
+    private fun loadSavedOneOff(): OneOffAlarm? = prefs.getString(KEY_ONEOFF, null)?.let { hex ->
+        runCatching { OneOffAlarm.decode(hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()) }.getOrNull()
+    }
+
+    private fun storeOneOff(alarm: OneOffAlarm, changedInApp: Boolean) {
+        val bytes = alarm.encode()
+        if (alarm.done) bytes[1] = (bytes[1].toInt() or OneOffAlarm.FLAG_DONE).toByte()
+        val hex = bytes.joinToString("") { "%02x".format(it) }
+        prefs.edit().putString(KEY_ONEOFF, hex).putBoolean(KEY_ONEOFF_PENDING, changedInApp).apply()
+        _savedOneOff.value = alarm
+    }
+
+    private fun offsetMinutesNow(): Int = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+
+    /** On connect: the band's one-off wins unless one was set or cancelled in the app since (decideOneOffSync). */
+    private suspend fun syncOneOff(): String {
+        val c = _connection.value
+        val action = decideOneOffSync(
+            app = _savedOneOff.value,
+            appChangedSinceSync = prefs.getBoolean(KEY_ONEOFF_PENDING, false),
+            band = c.oneOff.value,
+            nowUtc = System.currentTimeMillis() / 1000,
+            offsetMinutes = offsetMinutesNow(),
+        )
+        return when (action) {
+            is OneOffSyncAction.UseBand -> {
+                storeOneOff(action.oneOff, changedInApp = false)
+                ""
+            }
+            is OneOffSyncAction.SendToBand -> try {
+                c.writeOneOff(action.oneOff)
+                storeOneOff(c.oneOff.value ?: action.oneOff, changedInApp = false)
+                if (action.oneOff.set) ". Sent your one-off alarm to the band." else ". Cancelled the one-off alarm on the band."
+            } catch (e: Exception) {
+                ". Couldn't send your one-off alarm: ${e.message ?: e.javaClass.simpleName}"
+            }
+            OneOffSyncAction.None -> ""
+        }
+    }
+
+    /** Sets (or with [OneOffAlarm.NONE], cancels) the one-off alarm: in the app, and on the band if connected. */
+    fun saveOneOff(alarm: OneOffAlarm) = run(null) {
+        storeOneOff(alarm, changedInApp = true)
+        val c = _connection.value
+        if (c.link.value !is LinkState.Connected) {
+            _message.value = if (alarm.set) "One-off alarm saved. It goes to the band next time it connects."
+            else "One-off alarm cancelled. The band hears about it next time it connects."
+            return@run
+        }
+        if (c.oneOff.value == null) {
+            _message.value = "One-off alarms need band firmware 0.11 or newer"
+            return@run
+        }
+        c.writeOneOff(alarm)
+        storeOneOff(c.oneOff.value ?: alarm, changedInApp = false)
+        _message.value = if (alarm.set) "One-off alarm set on the band" else "One-off alarm cancelled"
     }
 
     /** The app's copy of the night settings; null until saved or synced. */
@@ -355,9 +460,10 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
             _message.value = "Alarm saved. It goes to the band next time it connects."
             return@run
         }
+        val before = c.alarm.value
         c.writeAlarm(config)
         storeAlarm(config, changedInApp = false)
-        var note = ""
+        var note = oneOffForLaterToday(c, before, config)
         if (night != null) {
             if (c.night.value == null) {
                 note = ". Night settings need band firmware 0.10 or newer."
@@ -367,6 +473,47 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         _message.value = "Saved on the band$note"
+    }
+
+    /**
+     * After a wake (band DONE) the band won't ring the regular alarm again that day. When the
+     * user moves the regular time to later today, ask (don't assume) whether it should also ring
+     * today; only "yes" writes a one-off, dated today, so it is gone tomorrow either way.
+     */
+    data class RingTodayQuestion(val hour: Int, val minute: Int, val smartWake: Boolean)
+
+    private val _ringToday = MutableStateFlow<RingTodayQuestion?>(null)
+    val ringToday: StateFlow<RingTodayQuestion?> = _ringToday
+
+    private fun oneOffForLaterToday(c: BandConnection, before: AlarmConfig?, config: AlarmConfig): String {
+        val bandOneOff = c.oneOff.value ?: return ""
+        if (c.status.value?.state != BandState.DONE || !config.enabled) return ""
+        if (before != null && before.hour == config.hour && before.minute == config.minute) return ""
+        val now = System.currentTimeMillis() / 1000
+        val offset = offsetMinutesNow()
+        if (bandOneOff.pending(now, offset)) return ". It rings from the next day on (a one-off alarm is already set)."
+        val today = LocalDate.now(ZoneId.systemDefault())
+        val one = OneOffAlarm(set = true, date = today, hour = config.hour, minute = config.minute, smartWake = config.smartWake)
+        if (!config.isOnDay(today.dayOfWeek.value) || !one.pending(now, offset)) return ""
+        _ringToday.value = RingTodayQuestion(config.hour, config.minute, config.smartWake)
+        return ". It rings from the next day on."
+    }
+
+    /** Answer to [ringToday]: yes sets a one-off for today at that time. */
+    fun answerRingToday(yes: Boolean) {
+        val q = _ringToday.value ?: return
+        _ringToday.value = null
+        if (!yes) return
+        run(null) {
+            val c = _connection.value
+            val one = OneOffAlarm(
+                set = true, date = LocalDate.now(ZoneId.systemDefault()),
+                hour = q.hour, minute = q.minute, smartWake = q.smartWake,
+            )
+            c.writeOneOff(one)
+            storeOneOff(c.oneOff.value ?: one, changedInApp = false)
+            _message.value = "It also rings today at ${formatTime(q.hour, q.minute)} (one-off)."
+        }
     }
 
     fun testBuzz(intensity: Int) = command(ControlCommand.TestBuzz(intensity, 2), "Buzzing for 2 seconds")
@@ -529,6 +676,139 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) { sleepData.clear() }
     }
 
+    // ---- Band firmware over Bluetooth (docs/firmware-updates.md) ----
+
+    sealed interface BandFirmware {
+        data object Idle : BandFirmware
+        data object Checking : BandFirmware
+        data class UpToDate(val band: FirmwareVersion) : BandFirmware
+        data class Available(val release: ReleaseInfo, val version: FirmwareVersion) : BandFirmware
+        data class Working(val stage: String, val percent: Int?) : BandFirmware
+        data class Done(val version: FirmwareVersion) : BandFirmware
+        data class Failed(val message: String) : BandFirmware
+    }
+
+    private val bandUpdater by lazy { BandUpdater(app) }
+    private val _bandFirmware = MutableStateFlow<BandFirmware>(BandFirmware.Idle)
+    val bandFirmware: StateFlow<BandFirmware> = _bandFirmware
+    @Volatile private var bandUpdating = false
+
+    private fun nowUtc() = System.currentTimeMillis() / 1000
+
+    /** Is there newer band firmware in the project's releases? */
+    fun checkBandFirmware() = viewModelScope.launch {
+        if (bandUpdating) return@launch
+        val st = _connection.value.status.value ?: run {
+            _bandFirmware.value = BandFirmware.Failed("Connect to the band first.")
+            return@launch
+        }
+        _bandFirmware.value = BandFirmware.Checking
+        val band = FirmwareVersion.of(st)
+        _bandFirmware.value = try {
+            val pick = pickFirmware(band, updater.releases(), updater.includePreReleases)
+            if (pick != null) BandFirmware.Available(pick.first, pick.second) else BandFirmware.UpToDate(band)
+        } catch (e: Exception) {
+            BandFirmware.Failed("Couldn't check: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    fun updateBandFromRelease(release: ReleaseInfo) = bandUpdateJob {
+        _bandFirmware.value = BandFirmware.Working("Downloading", null)
+        updater.downloadFirmware(release)
+    }
+
+    /** A signed .bin picked by the user (test builds from a manual Firmware workflow run). */
+    fun updateBandFromFile(uri: Uri) = bandUpdateJob {
+        withContext(Dispatchers.IO) {
+            getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                val bytes = input.readBytes()
+                if (bytes.size > AppUpdater.MAX_FIRMWARE_BYTES) throw BandException("That file is too large for the band.")
+                bytes
+            } ?: throw BandException("Couldn't open that file.")
+        }
+    }
+
+    private fun bandUpdateJob(image: suspend () -> ByteArray) = viewModelScope.launch {
+        if (bandUpdating) return@launch
+        try {
+            runBandUpdate(image())
+        } catch (e: Exception) {
+            Log.w(TAG, "band update failed", e)
+            _bandFirmware.value = BandFirmware.Failed(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    /**
+     * Upload, trial restart, reconnect, check, confirm. The band keeps its alarm, pairing and
+     * nights (they're outside the firmware slots); its clock is carried over the restart, and the
+     * reconnect sets it again anyway. If the new firmware doesn't come back healthy it isn't
+     * confirmed, and the band is restarted into the old one.
+     */
+    private suspend fun runBandUpdate(image: ByteArray) {
+        val c = _connection.value
+        if (c.isSimulated) throw BandException("Turn off the simulated band to update a real one.")
+        val address = savedBandAddress ?: throw BandException("Connect to the band first.")
+        val before = c.status.value ?: throw BandException("Connect to the band first.")
+        val target = FirmwareVersion.fromImage(image)
+            ?: throw BandException("That isn't band firmware. Use the .bin file from a release.")
+        updateBlock(before, c.alarm.value ?: savedAlarm.value, nowUtc(), target)?.let { throw BandException(it.message) }
+        val name = savedBandName ?: "NudgeBand"
+
+        bandUpdating = true
+        TimeSyncScan.bandUpdating = true
+        stopAutoReconnect()
+        stopMotion()
+        c.disconnect() // the update library opens its own connection
+        try {
+            try {
+                bandUpdater.upload(address, image) { p -> _bandFirmware.value = BandFirmware.Working(p.stage, p.percent) }
+            } catch (e: Exception) {
+                if (BandUpdater.refusedByBand(e)) {
+                    throw BandException("The band refused the update: it's near the alarm, tracking the night, or its battery is low. Nothing changed.")
+                }
+                throw BandException("Update stopped: ${e.message ?: e.javaClass.simpleName}. The band keeps its current firmware.")
+            }
+
+            _bandFirmware.value = BandFirmware.Working("Waiting for the band to restart", null)
+            delay(BandUpdater.SWAP_TIME_MS.toLong())
+            var back = false
+            for (attempt in 1..RECONNECT_TRIES) {
+                back = runCatching { connectAndSync(FoundBand(name, address, 0)) }
+                    .onFailure { Log.w(TAG, "reconnect after update ($attempt): ${it.message}") }
+                    .isSuccess
+                if (back) break
+                delay(RECONNECT_GAP_MS)
+            }
+            val after = _connection.value.status.value
+            if (!back || after == null) {
+                throw BandException(
+                    "The band hasn't come back yet. Bring it close to the phone and open the app; " +
+                        "if the new firmware is stuck, the band puts the old one back at its next restart.",
+                )
+            }
+            val running = FirmwareVersion.of(after)
+            if (running.major != target.major || running.minor != target.minor) {
+                throw BandException("The band went back to $running: the new firmware didn't start properly. Nothing is lost.")
+            }
+            if (!bandUpdater.runningTrial(address)) {
+                throw BandException("The band didn't start the new firmware (it kept $running). Nothing is lost.")
+            }
+            val healthy = after.timeSet && (!before.alarmSaved || after.alarmSaved)
+            if (!healthy) {
+                _bandFirmware.value = BandFirmware.Working("Putting the old firmware back", null)
+                runCatching { bandUpdater.revert(address) }
+                throw BandException("The new firmware came back without its clock or alarm, so it was not kept. Reconnect and check the alarm.")
+            }
+            _bandFirmware.value = BandFirmware.Working("Keeping the new firmware", null)
+            bandUpdater.confirm(address)
+            _bandFirmware.value = BandFirmware.Done(target)
+        } finally {
+            bandUpdating = false
+            TimeSyncScan.bandUpdating = false
+            if (_connection.value.link.value !is LinkState.Connected) startAutoReconnect()
+        }
+    }
+
     fun messageShown() {
         _message.value = null
     }
@@ -560,7 +840,11 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_ALARM_PENDING = "alarm_changed_in_app"
         private const val KEY_NIGHT = "night"
         private const val KEY_NIGHT_PENDING = "night_changed_in_app"
+        private const val KEY_ONEOFF = "one_off"
+        private const val KEY_ONEOFF_PENDING = "one_off_changed_in_app"
         private const val KEY_STOPPED_ALARM = "stopped_alarm_utc"
         private const val STOP_TRY_MS = 3 * 60_000L
+        private const val RECONNECT_TRIES = 8
+        private const val RECONNECT_GAP_MS = 10_000L
     }
 }

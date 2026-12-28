@@ -9,6 +9,10 @@ enum class LogEventKind(val code: Int, val label: String) {
     UNDOCKED(6, "Taken off dock"),
     EXACT_ALARM(7, "Exact alarm"),
     NIGHT_STARTED(8, "Night started"),
+    /** fw 0.11: argument 1 regular alarm changed, 2 one-off set, 3 one-off cancelled. */
+    ALARM_CHANGED(9, "Alarm changed"),
+    BATTERY(10, "Battery level"),
+    RESTARTED(11, "Band restarted"),
     UNKNOWN(0, "Unknown event");
 
     companion object {

@@ -6,10 +6,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "dfu_guard.h"
 #include "protocol.h"
 
 #define FW_MAJOR 0
-#define FW_MINOR 10
+#define FW_MINOR 13 /* keep firmware/VERSION in step (dfu.c checks) */
 
 /* UTC now, or 0 if the phone has not set the time since power-up. */
 uint32_t band_now_utc(void);
@@ -19,6 +20,10 @@ void band_get_time(struct nb_time *t);
 
 void band_get_alarm(struct nb_alarm_cfg *cfg);
 void band_set_alarm(const struct nb_alarm_cfg *cfg); /* already validated */
+
+/* One-off alarm (fw 0.11): replaces the regular alarm on its date (kept in flash). */
+void band_get_oneoff(struct nb_oneoff_cfg *cfg);
+void band_set_oneoff(const struct nb_oneoff_cfg *cfg); /* already validated */
 
 void band_get_status(struct nb_status *st);
 
@@ -46,7 +51,13 @@ enum nb_cp_result band_test_alarm(uint8_t delay_s);
 /* Debug: the app wants live motion samples (Motion characteristic notifications on/off). */
 void band_motion_stream(bool on);
 
+/* What the Bluetooth update rules need to know (dfu_guard.h), from any thread. */
+void band_dfu_guard_in(struct dfu_guard_in *in);
+
 /* Dock or charge state changed: refresh battery + Status soon (from any thread). */
 void band_power_changed(void);
+
+/* No clock (never set, or lost in a power loss) while an alarm is on: the alarm can't ring. */
+bool band_clock_unknown(void);
 
 #endif

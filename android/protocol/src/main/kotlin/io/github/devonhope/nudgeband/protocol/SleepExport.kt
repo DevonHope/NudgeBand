@@ -31,6 +31,9 @@ object SleepExport {
         LogEventKind.UNDOCKED -> "undocked"
         LogEventKind.EXACT_ALARM -> "exact_alarm"
         LogEventKind.NIGHT_STARTED -> "night_started"
+        LogEventKind.ALARM_CHANGED -> "alarm_changed"
+        LogEventKind.BATTERY -> "battery"
+        LogEventKind.RESTARTED -> "restarted"
         LogEventKind.UNKNOWN -> "unknown"
     }
 

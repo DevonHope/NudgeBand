@@ -23,6 +23,9 @@ jobs:
     uses: ./.github/workflows/firmware.yml # zizmor: ignore[self-repository]
     permissions:
       contents: read
+    secrets:
+      # Firmware signing key (docs/firmware-updates.md). Without it the release stops.
+      MCUBOOT_SIGNING_KEY: ${{ secrets.MCUBOOT_SIGNING_KEY }}
 
   android:
     uses: ./.github/workflows/android.yml # zizmor: ignore[self-repository]
@@ -60,7 +63,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir out
-          cp fw/zephyr.hex "out/nudgeband-firmware-${TAG}.hex"
+          grep -q "signing key: project" fw/SIGNING.txt || { echo "firmware not signed with the project key"; exit 1; }
+          # Firmware version from the image itself (MCUboot header, offset 20: major, minor, revision)
+          fwver=$(python3 -c 'import struct,sys; d=open(sys.argv[1],"rb").read(24); print("%d.%d.%d" % struct.unpack_from("<BBH", d, 20))' fw/nudgeband-app.signed.bin)
+          cp fw/nudgeband-merged.hex "out/nudgeband-firmware-${TAG}-full.hex"
+          cp fw/nudgeband-app.signed.bin "out/nudgeband-band-update-fw${fwver}.bin"
           cp fw/zephyr.elf "out/nudgeband-firmware-${TAG}.elf"
           # The in-app updater takes the first .apk: attach only one, signed if possible.
           apk=$(find apk-release -name '*.apk' 2>/dev/null | head -n 1 || true)
@@ -84,8 +91,9 @@ jobs:
           cat > notes.md <<NOTES
           NudgeBand ${TAG}, built by GitHub Actions from this tag.
 
-          - \`nudgeband-firmware-${TAG}.hex\`: band firmware (nRF54L10, band rev C). Flash through the dock, e.g. \`probe-rs download --chip nRF54L10 --binary-format hex nudgeband-firmware-${TAG}.hex\`.
-          - \`nudgeband-firmware-${TAG}.elf\`: same build with symbols, for RTT logs and debugging.
+          - \`nudgeband-band-update-fw*.bin\`: band firmware for a Bluetooth update from the app (Band tab). Signed with the project key.
+          - \`nudgeband-firmware-${TAG}-full.hex\`: bootloader + firmware (nRF54L10, band rev C) for a wired flash through the dock, e.g. \`probe-rs download --chip nRF54L10 --binary-format hex nudgeband-firmware-${TAG}-full.hex\`. Don't erase the whole chip: the alarm, pairing and saved nights live at the end of flash.
+          - \`nudgeband-firmware-${TAG}.elf\`: the firmware with symbols, for RTT logs and debugging.
           - \`nudgeband-app-${TAG}*.apk\`: Android app. The app checks this page and offers updates itself (Band tab).
           - \`SHA256SUMS.txt\`: checksums.
           NOTES

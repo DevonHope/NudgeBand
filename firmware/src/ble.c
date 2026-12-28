@@ -37,6 +37,7 @@ static const struct bt_uuid_128 uuid_log = BT_UUID_INIT_128(NB_UUID(NB_UUID_LOG)
 static const struct bt_uuid_128 uuid_name = BT_UUID_INIT_128(NB_UUID(NB_UUID_NAME));
 static const struct bt_uuid_128 uuid_motion = BT_UUID_INIT_128(NB_UUID(NB_UUID_MOTION));
 static const struct bt_uuid_128 uuid_night = BT_UUID_INIT_128(NB_UUID(NB_UUID_NIGHT));
+static const struct bt_uuid_128 uuid_oneoff = BT_UUID_INIT_128(NB_UUID(NB_UUID_ONEOFF));
 
 static bool status_notify;
 static bool control_indicate;
@@ -157,6 +158,33 @@ static ssize_t write_night(struct bt_conn *conn, const struct bt_gatt_attr *attr
 	return len;
 }
 
+/* --- One-off alarm --- */
+
+static ssize_t read_oneoff(struct bt_conn *conn, const struct bt_gatt_attr *attr, void *buf,
+			   uint16_t len, uint16_t offset)
+{
+	struct nb_oneoff_cfg c;
+
+	band_get_oneoff(&c);
+	return bt_gatt_attr_read(conn, attr, buf, len, offset, &c, sizeof(c));
+}
+
+static ssize_t write_oneoff(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+			    const void *buf, uint16_t len, uint16_t offset, uint8_t flags)
+{
+	struct nb_oneoff_cfg c;
+
+	if (offset != 0 || len != sizeof(c)) {
+		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+	}
+	memcpy(&c, buf, sizeof(c));
+	if (!nb_oneoff_cfg_valid(&c)) {
+		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+	}
+	band_set_oneoff(&c);
+	return len;
+}
+
 /* --- Band name --- */
 
 /*
@@ -256,6 +284,9 @@ BT_GATT_SERVICE_DEFINE(nb_svc,
 	BT_GATT_CHARACTERISTIC(&uuid_night.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
 			       BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT, read_night,
 			       write_night, NULL),
+	BT_GATT_CHARACTERISTIC(&uuid_oneoff.uuid, BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
+			       BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT, read_oneoff,
+			       write_oneoff, NULL),
 );
 
 /* Attribute indexes in nb_svc.attrs (value attributes) */
@@ -490,12 +521,22 @@ static const struct bt_data ad[] = {
 	BT_DATA(BT_DATA_MANUFACTURER_DATA, adv_mfg, sizeof(adv_mfg)),
 };
 
-/* About 1 s between advertisements (TODO.md 4.1: tune for battery, faster after undocking). */
-#define ADV_PARAM BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONN, 1600, 1760, NULL)
+/*
+ * Two speeds (fw 0.12, power.h): about 1 s when the phone is likely to want the band soon, about
+ * 3 s otherwise. Advertising was the band's biggest steady drain at 1 s all day. An app on screen
+ * scans all the time, so it still finds the band within about 3 s; the phone's background scan
+ * (one short look every 5 s) takes a few looks longer.
+ */
+#define ADV_PARAM_FAST BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONN, 1600, 1760, NULL) /* 1.0-1.1 s */
+#define ADV_PARAM_SLOW BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONN, 4800, 5280, NULL) /* 3.0-3.3 s */
+
+static atomic_t adv_fast = ATOMIC_INIT(1);
+static atomic_t conn_count;
 
 static void adv_start(void)
 {
-	int err = bt_le_adv_start(ADV_PARAM, ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
+	int err = bt_le_adv_start(atomic_get(&adv_fast) ? ADV_PARAM_FAST : ADV_PARAM_SLOW, ad,
+				  ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
 
 	if (err && err != -EALREADY) {
 		LOG_ERR("advertising failed (%d)", err);
@@ -516,6 +557,25 @@ static void adv_set_flag(uint8_t flag, bool on, const char *what)
 	k_mutex_unlock(&adv_lock);
 }
 
+void ble_set_adv_fast(bool fast)
+{
+	k_mutex_lock(&adv_lock, K_FOREVER);
+	if (atomic_set(&adv_fast, fast) != (atomic_val_t)fast) {
+		LOG_INF("advertising: %s", fast ? "fast (1 s)" : "slow (3 s)");
+		if (atomic_get(&conn_count) == 0) {
+			/* Restart with the new interval; while connected, recycled() uses it later. */
+			(void)bt_le_adv_stop();
+			adv_start();
+		}
+	}
+	k_mutex_unlock(&adv_lock);
+}
+
+bool ble_connected(void)
+{
+	return atomic_get(&conn_count) > 0;
+}
+
 void ble_set_time_sync_wanted(bool want)
 {
 	adv_set_flag(NB_ADV_FLAG_TIME_SYNC, want, "time sync wanted");
@@ -532,6 +592,8 @@ static void connected(struct bt_conn *conn, uint8_t err)
 		return;
 	}
 	LOG_INF("connected");
+	atomic_inc(&conn_count);
+	band_power_changed(); /* fresh battery reading for the app, and 30 s readings from now on */
 	/* Ask for encryption straight away; Just Works pairing on the first connection. */
 	(void)bt_conn_set_security(conn, BT_SECURITY_L2);
 }
@@ -539,6 +601,9 @@ static void connected(struct bt_conn *conn, uint8_t err)
 static void disconnected(struct bt_conn *conn, uint8_t reason)
 {
 	LOG_INF("disconnected (0x%02x)", reason);
+	if (atomic_get(&conn_count) > 0) {
+		atomic_dec(&conn_count);
+	}
 	if (motion_notify) {
 		motion_notify = false; /* debug stream only while the app is connected and asks */
 		band_motion_stream(false);

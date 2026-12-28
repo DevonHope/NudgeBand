@@ -46,6 +46,40 @@ bool nb_night_cfg_valid(const struct nb_night_cfg *cfg)
 	       cfg->reserved[0] == 0 && cfg->reserved[1] == 0;
 }
 
+void nb_oneoff_cfg_default(struct nb_oneoff_cfg *cfg)
+{
+	cfg->version = NB_ONEOFF_VERSION;
+	cfg->flags = 0;
+	cfg->year = NB_ONEOFF_MIN_YEAR;
+	cfg->month = 1;
+	cfg->day = 1;
+	cfg->hour = 0;
+	cfg->minute = 0;
+}
+
+static uint8_t days_in_month(uint16_t year, uint8_t month)
+{
+	static const uint8_t len[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+	bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+
+	return (month == 2 && leap) ? 29 : len[month - 1];
+}
+
+bool nb_oneoff_cfg_valid(const struct nb_oneoff_cfg *cfg)
+{
+	if (cfg->version != NB_ONEOFF_VERSION) {
+		return false;
+	}
+	if (cfg->flags == 0) {
+		return true; /* cancel: the date fields don't matter */
+	}
+	return (cfg->flags & ~(NB_ONEOFF_FLAG_SET | NB_ONEOFF_FLAG_SMART)) == 0 &&
+	       (cfg->flags & NB_ONEOFF_FLAG_SET) && cfg->year >= NB_ONEOFF_MIN_YEAR &&
+	       cfg->year <= NB_ONEOFF_MAX_YEAR && cfg->month >= 1 && cfg->month <= 12 &&
+	       cfg->day >= 1 && cfg->day <= days_in_month(cfg->year, cfg->month) && cfg->hour < 24 &&
+	       cfg->minute < 60;
+}
+
 bool nb_time_valid(const struct nb_time *t)
 {
 	return t->utc >= NB_TIME_MIN_UTC && t->tz_offset_min >= -12 * 60 &&

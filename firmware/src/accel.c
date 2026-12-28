@@ -78,11 +78,19 @@ int accel_set_batch(uint8_t samples)
 
 int accel_stop(void)
 {
-	return wr(REG_CTRL1, CTRL1_ODR_OFF);
+	/* Power-down (about 50 nA), and empty the FIFO so its watermark line drops. */
+	int err = wr(REG_CTRL1, CTRL1_ODR_OFF);
+
+	return err ?: wr(REG_FIFO_CTRL, FIFO_MODE_BYPASS);
 }
 
 int accel_read_fifo(struct accel_sample *out, int max)
 {
+	/* The whole FIFO (32 samples) in one I2C transfer: with IF_ADD_INC set, the address wraps
+	 * from OUT_Z_H (0x2D) back to OUT_X_L (0x28), so each next 6 bytes is the next sample (ST
+	 * AN5038). One transfer instead of one per sample keeps the CPU and the bus awake far less
+	 * (fw 0.12; the samples are the same). */
+	static uint8_t raw[32 * 6];
 	uint8_t level;
 	int n;
 	int err = i2c_reg_read_byte(i2c_bus, ADDR, REG_FIFO_SAMPLES, &level);
@@ -90,18 +98,21 @@ int accel_read_fifo(struct accel_sample *out, int max)
 	if (err) {
 		return err;
 	}
-	n = MIN((int)(level & FIFO_SAMPLES_MASK), max);
+	n = MIN(MIN((int)(level & FIFO_SAMPLES_MASK), max), 32);
+	if (n == 0) {
+		return 0;
+	}
+	err = i2c_burst_read(i2c_bus, ADDR, REG_OUT_X_L, raw, (uint32_t)n * 6u);
+	if (err) {
+		return err;
+	}
 	for (int i = 0; i < n; i++) {
-		uint8_t raw[6];
+		const uint8_t *r = &raw[i * 6];
 
-		err = i2c_burst_read(i2c_bus, ADDR, REG_OUT_X_L, raw, sizeof(raw));
-		if (err) {
-			return err;
-		}
 		/* 12-bit, left-aligned; at +/-2 g one LSB of the 12-bit value is 0.976 mg */
-		out[i].x = (int16_t)(((int32_t)(int16_t)sys_get_le16(&raw[0]) >> 4) * 976 / 1000);
-		out[i].y = (int16_t)(((int32_t)(int16_t)sys_get_le16(&raw[2]) >> 4) * 976 / 1000);
-		out[i].z = (int16_t)(((int32_t)(int16_t)sys_get_le16(&raw[4]) >> 4) * 976 / 1000);
+		out[i].x = (int16_t)(((int32_t)(int16_t)sys_get_le16(&r[0]) >> 4) * 976 / 1000);
+		out[i].y = (int16_t)(((int32_t)(int16_t)sys_get_le16(&r[2]) >> 4) * 976 / 1000);
+		out[i].z = (int16_t)(((int32_t)(int16_t)sys_get_le16(&r[4]) >> 4) * 976 / 1000);
 	}
 	return n;
 }
