@@ -90,3 +90,27 @@ feeling better.
    reliable (today it is a level guess) and is the base of published wrist-sleep methods.
 2. **Morning feedback** (groggy / OK / fresh) to tune the smart-wake rule per wearer.
 3. More nights, and more wearers.
+
+## Sleep page (app)
+
+![Sleep page with made-up nights](images/sleep-page-preview.png)
+
+*Made-up nights, drawn by the HTML mock in `docs/tools/sleep-page-mock/`.*
+
+From top to bottom (`android/app/.../ui/SleepScreen.kt`, chart maths in `SleepView.kt`):
+
+- **Last 2 weeks**: one bar per evening, from falling asleep to the final wake, on a 9 PM to 11 AM
+  clock axis. Dashed lines are the profile's usual times. Faded bar = incomplete night. Tap a bar
+  to open that night.
+- **Night header** with ‹ › to step through nights (replaces the list of nights).
+- **Headline**: time asleep, compared with the usual (within 10 min = "about your usual"), the
+  sleep period, and how the night ended (smart wake and minutes into the window, end of window,
+  stopped, exact alarm, or no wake-up recorded).
+- **Through the night**: one row each for Awake, Restless and Settled, so the stage reads from its
+  row as well as its colour; off-wrist stretches greyed; a log-scale movement strip with epochs that
+  count as a move picked out; the wake window shaded and the wake-up as a line.
+- A split bar of settled / restless / awake minutes, then six tiles: fell asleep, efficiency,
+  awake in the night, longest settled stretch, restless spells, turning over (with the usual value
+  where it helps).
+- **Your usual**: the profile medians, with the bedtime and wake spread.
+- One line saying it is movement only, not deep, light or REM sleep.
