@@ -77,6 +77,8 @@ Do these on one board at a time, in order, powered from the dock.
 - [~] **2.2** LIS2DW12 motion sensor (`accel.c`): low-power 12-bit, 12.5 Hz, +/-2 g, FIFO
   watermark of 25 samples on INT1 (a wake every 2 s).
   - [ ] Check the mg scaling against a still board (gravity should read about 1000 mg).
+  - [x] (fw 0.12) The FIFO is read in one I2C burst (was one transfer per sample), and the sensor
+    is powered down outside the night (`power.c`).
   - [ ] Measure the current of the 2 s FIFO wakes; try a lower rate (e.g. 6.25 Hz with 31-sample
     batches) if the budget needs it, and re-check the smart-wake thresholds if the rate changes.
   - [ ] Off-wrist / not-moving-for-hours detection (stationary for a long time = on the table).
@@ -126,14 +128,19 @@ Do these on one board at a time, in order, powered from the dock.
   them. fw 0.7: the alarm is kept (settings key `nb/alarm`) and Status flag bit 5 says it was set
   by the app; the app syncs on connect (band wins unless the user just changed it in the app, or
   the band has only the default). UTC offset and motor calibration still to do.
-- [ ] **3.6** Power states: sleep between FIFO batches; on the dock, stop tracking and only charge;
+- [~] **3.6** Power states: sleep between FIFO batches; on the dock, stop tracking and only charge;
   System OFF with wake on the dock (/PG) for long storage.
+  - [x] (fw 0.12, `power.c`, host-tested) Motion sensor only from 2 min before the night until the
+    alarm is reset (1 h after it), or for a buzz or the motion stream. Battery reading every 5 min
+    unless the app is connected or the band is docked (then every 30 s).
 - [ ] **3.7** Watchdog (WDT) so a hang can't leave the band dead or the motor running.
 
 ## 4. Bluetooth (contract: `docs/ble-protocol.md`)
 
 - [~] **4.1** Advertising as `NudgeBand-XXXX` with the service UUID, about 1 s apart.
-  - [ ] Tune the interval for battery; advertise faster for 30 s after leaving the dock.
+  - [x] (fw 0.12) Slow (3 s) by default; fast (1 s) from the smart-wake window until the alarm
+    resets, for 2 min after boot or leaving the dock, and for 10 min after a sync flag goes up.
+    Peripheral latency 4 asked for while connected.
   - [ ] Stop advertising at night after the phone has set things up (optional, saves power).
 - [~] **4.2** Security: LE Secure Connections, Just Works, one bond kept in settings; config
   writes need an encrypted link.

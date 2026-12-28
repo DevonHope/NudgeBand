@@ -25,8 +25,9 @@ import java.util.TimeZone
 /**
  * Keeps the band's clock right without the app open (fw 0.9+).
  *
- * The band can't call the phone (it is the Bluetooth peripheral), so it asks: every 6 hours, or
- * when its clock is unset, it sets a "time sync wanted" flag in its advertising. The app leaves a
+ * The band can't call the phone (it is the Bluetooth peripheral), so it asks: when its clock is
+ * unset, or in the evening before the night if the clock is 12 h old (fw 0.12+; every 6 hours
+ * before), it sets a "time sync wanted" flag in its advertising. The app leaves a
  * background scan with the system (BluetoothLeScanner with a PendingIntent, no Google services)
  * that matches only the saved band with that flag set. When it matches, [TimeSyncReceiver] wakes,
  * connects for a second or two, writes the time and disconnects. The band clears the flag.

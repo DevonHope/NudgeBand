@@ -25,6 +25,7 @@
 #include "movestop.h"
 #include "night.h"
 #include "pmic.h"
+#include "power.h"
 #include "sleeplog_store.h"
 #include "smartwake.h"
 #include "tunelog.h"
@@ -105,12 +106,27 @@ static void log_unread_save_fn(struct k_work *w)
 }
 static K_WORK_DEFINE(log_unread_save, log_unread_save_fn);
 
+/* Uptime (s) when a "please sync" advertising flag last went up; -1 while none is up. */
+static atomic_t flag_up_s = ATOMIC_INIT(-1);
+
+static void note_flag(bool up)
+{
+	if (!up) {
+		atomic_set(&flag_up_s, -1);
+	} else if (atomic_get(&flag_up_s) < 0) {
+		atomic_set(&flag_up_s, (atomic_val_t)(k_uptime_get() / 1000));
+	}
+}
+
 static void set_log_unread(bool unread)
 {
 	if (atomic_set(&log_unread, unread) != (atomic_val_t)unread) {
 		k_work_submit(&log_unread_save);
 	}
 	ble_set_log_ready(unread);
+	if (unread) {
+		note_flag(true); /* advertise fast for a while; lowered at the next epoch when no flag is up */
+	}
 }
 
 static void close_night_locked(void)
@@ -191,13 +207,34 @@ void band_set_time(const struct nb_time *t)
 	ble_status_changed();
 }
 
-/* True if the clock was never set, or last set NB_TIME_SYNC_EVERY_S ago or more. */
+/*
+ * Ask the phone for the time (advertising flag) when the clock was never set, or (fw 0.12) only in
+ * the 2 h before tonight's night starts if it's 12 h old, when the phone is most likely by the bed.
+ * Every connect sets the time too (the morning night sync does it daily), so the flag is rarely
+ * needed; NB_TIME_SYNC_EVERY_S is the backstop when no night is coming. The 32 kHz crystal drifts
+ * a few seconds a day at most.
+ */
+#define TIME_SYNC_EVENING_AGE_S (12u * 3600u)
+#define TIME_SYNC_EVENING_LEAD_S (2u * 3600u)
+
+static uint32_t night_start_locked(uint32_t now);
+
 static bool time_sync_wanted(void)
 {
 	bool want;
 
 	k_mutex_lock(&lock, K_FOREVER);
-	want = !time_set || (k_uptime_get() - uptime_at_set_ms) >= (int64_t)NB_TIME_SYNC_EVERY_S * 1000;
+	if (!time_set) {
+		want = true;
+	} else {
+		uint32_t age_s = (uint32_t)((k_uptime_get() - uptime_at_set_ms) / 1000);
+		uint32_t now = band_now_utc();
+		uint32_t start = night_start_locked(now);
+
+		want = age_s >= NB_TIME_SYNC_EVERY_S ||
+		       (age_s >= TIME_SYNC_EVENING_AGE_S && start && now + TIME_SYNC_EVENING_LEAD_S >= start &&
+			now < start);
+	}
 	k_mutex_unlock(&lock);
 	return want;
 }
@@ -332,6 +369,8 @@ void band_log_clear(void)
 	ble_status_changed();
 }
 
+static int64_t undock_uptime_s = -1; /* uptime when the band left the dock; -1 on the dock */
+
 /* Dock state changed (from battery_refresh, main thread). */
 static void dock_changed(bool docked)
 {
@@ -339,6 +378,7 @@ static void dock_changed(bool docked)
 	uint32_t now = band_now_utc();
 
 	undocked_since_utc = docked ? 0 : now;
+	undock_uptime_s = docked ? -1 : (int64_t)(k_uptime_get() / 1000);
 	if (now) {
 		sleeplog_store_event(now, docked ? NB_EV_DOCKED : NB_EV_UNDOCKED, 0);
 	}
@@ -371,6 +411,7 @@ static void buzz_locked(void)
 	(void)haptics_start(alarm_cfg.intensity, alarm_cfg.pattern, alarm_cfg.ramp_s,
 			    alarm_cfg.buzz_s);
 	state = NB_STATE_WAKING;
+	k_sem_give(&fifo_ready); /* main loop: sensor on for the motor check and move to stop */
 	/* After the buzz, wait repeat_min, then buzz again (until dismissed or out of repeats). */
 	k_work_reschedule(&repeat_work, K_SECONDS(alarm_cfg.buzz_s));
 }
@@ -428,7 +469,11 @@ enum nb_cp_result band_test_buzz(uint8_t intensity, uint8_t seconds)
 		return NB_CP_BUSY;
 	}
 	LOG_INF("test buzz: drive %u for %u s", intensity, seconds);
-	return haptics_start(intensity, 0, 1, seconds) ? NB_CP_BUSY : NB_CP_OK;
+	if (haptics_start(intensity, 0, 1, seconds)) {
+		return NB_CP_BUSY;
+	}
+	k_sem_give(&fifo_ready); /* main loop: sensor on for the motor check */
+	return NB_CP_OK;
 }
 
 void band_stop_buzz(void)
@@ -624,6 +669,16 @@ void band_identify(void)
 	k_work_reschedule(&identify_work, K_NO_WAIT);
 }
 
+/* When tonight's tracking will start, or 0 if no night is waiting to start. Caller holds lock. */
+static uint32_t night_start_locked(uint32_t now)
+{
+	if (!now || !next_alarm_utc || night_open || state != NB_STATE_WAIT_NIGHT) {
+		return 0;
+	}
+	return night_start_utc(&night_cfg, next_alarm_utc, tz_offset_min, window_s_locked(),
+			       undocked_since_utc, NULL);
+}
+
 /* Called once per epoch with that epoch's activity. */
 /* activity: the epoch's sum (ACTIVITY_NONE if the motor ran); active, max_step: tuning detail;
  * temp: tunelog temperature byte (NB_TUNE_TEMP_NONE if it couldn't be read). */
@@ -784,26 +839,76 @@ int main(void)
 		gpio_add_callback_dt(&io_acc_int1, &acc_cb);
 		activity_reset(&acc);
 		motor_check_init(&mcheck);
-		(void)accel_start();
 	}
+	bool accel_ok = err == 0;
 
 	epoch_end_ms = k_uptime_get() + EPOCH_S * 1000;
 	uint32_t epochs = 0;
 	bool streaming = false;
 	bool buzz_prev = false;
 	bool motor_in_epoch = false;
+	/* Motion sensor on/off (power.h); the epoch it starts in has gaps, so it logs as no data. */
+	bool sensor_on = false;
+	bool sensor_gap_in_epoch = true;
+	struct power_plan plan = {.sensor_on = true, .adv_fast = true, .battery_every_epochs = 1};
 
 	for (;;) {
-		/* The FIFO interrupt normally wakes us every 2 s; the timeout covers a missed one. */
-		(void)k_sem_take(&fifo_ready, K_SECONDS(3));
+		/* With the sensor on, its FIFO interrupt wakes us every 2 s (the timeout covers a missed
+		 * one). With it off, sleep to the end of the epoch unless something needs us sooner. */
+		int64_t wait_ms = sensor_on ? 3000 : MAX(epoch_end_ms - k_uptime_get(), 0);
+
+		(void)k_sem_take(&fifo_ready, K_MSEC(wait_ms));
 
 		if (atomic_cas(&power_changed, 1, 0)) {
 			battery_refresh(); /* docked/undocked or charging changed: notify the app */
 		}
 
 		bool want = atomic_get(&motion_want) != 0;
+		bool busy = haptics_busy();
 
-		if (want != streaming && err == 0) {
+		/* Work out what may stay on now (cheap: a few comparisons under the lock). */
+		{
+			struct power_in in = {0};
+			int64_t up_s = k_uptime_get() / 1000;
+			atomic_val_t flag_s = atomic_get(&flag_up_s);
+
+			k_mutex_lock(&lock, K_FOREVER);
+			in.now_utc = band_now_utc();
+			in.night_start_utc = night_start_locked(in.now_utc);
+			in.night_open = night_open;
+			in.ringing = state == NB_STATE_WAKING || state == NB_STATE_WAIT_REPEAT;
+			in.around_alarm = in.ringing || state == NB_STATE_IN_WINDOW || state == NB_STATE_DONE;
+			k_mutex_unlock(&lock);
+			in.buzzing = busy || buzz_prev;
+			in.streaming = want;
+			in.connected = ble_connected();
+			in.docked = pmic_docked();
+			in.uptime_s = (uint32_t)up_s;
+			in.since_undock_s = undock_uptime_s < 0 ? UINT32_MAX : (uint32_t)(up_s - undock_uptime_s);
+			if (!time_set) {
+				flag_s = flag_s < 0 ? 0 : flag_s; /* clock unset: the time flag is up */
+			}
+			in.since_flag_s = flag_s < 0 ? UINT32_MAX : (uint32_t)(up_s - flag_s);
+			power_plan(&in, &plan);
+		}
+		ble_set_adv_fast(plan.adv_fast);
+
+		if (accel_ok && plan.sensor_on != sensor_on) {
+			if (plan.sensor_on) {
+				if (accel_start() == 0) {
+					sensor_on = true;
+					streaming = false; /* accel_start sets the normal batch size */
+					activity_skip(&acc);
+					sensor_gap_in_epoch = true;
+					LOG_INF("motion sensor on");
+				}
+			} else if (accel_stop() == 0) {
+				sensor_on = false;
+				streaming = false;
+				LOG_INF("motion sensor off");
+			}
+		}
+		if (sensor_on && want != streaming) {
 			/* Small FIFO batches while streaming (about 4 updates a second), else one per 2 s. */
 			if (accel_set_batch(want ? NB_MOTION_MAX_SAMPLES : ACCEL_FIFO_WTM) == 0) {
 				streaming = want;
@@ -811,14 +916,13 @@ int main(void)
 			}
 		}
 
-		int n = accel_read_fifo(batch, ARRAY_SIZE(batch));
+		int n = sensor_on ? accel_read_fifo(batch, ARRAY_SIZE(batch)) : 0;
 
 		/*
 		 * A batch covers about 2 s: count it as buzz if the motor ran at its start or end.
 		 * Buzz samples go to the motor check and are left out of the movement measure, so
 		 * the alarm (or a test buzz in the night) doesn't count as the sleeper moving.
 		 */
-		bool busy = haptics_busy();
 		bool in_buzz = busy || buzz_prev;
 
 		if (n > 0) {
@@ -845,20 +949,31 @@ int main(void)
 		/* TODO(TODO.md 3.1): also mark epochs as "no data" while off the wrist (docked is done). */
 		while (k_uptime_get() >= epoch_end_ms) {
 			int32_t centi;
-			uint8_t temp = accel_read_temp(&centi) == 0 ? tunelog_temp_code(centi)
-								   : NB_TUNE_TEMP_NONE;
+			uint8_t temp = (sensor_on && accel_read_temp(&centi) == 0) ? tunelog_temp_code(centi)
+										 : NB_TUNE_TEMP_NONE;
 			uint32_t active = acc.active;
 			uint32_t max_step = acc.max_step;
 			uint16_t a = activity_end_epoch(&acc);
 
 			/* A buzz shakes the sensor: log the epoch as "no data" (first real night: buzz
-			 * epochs showed as 0, which looks like deep stillness). */
-			end_of_epoch(motor_in_epoch ? ACTIVITY_NONE : a, active, max_step, temp);
+			 * epochs showed as 0, which looks like deep stillness). So is an epoch the sensor
+			 * was off for, even in part (fw 0.12: it sleeps outside the night). */
+			end_of_epoch((motor_in_epoch || sensor_gap_in_epoch || !sensor_on) ? ACTIVITY_NONE : a,
+				     active, max_step, temp);
 			motor_in_epoch = false;
+			sensor_gap_in_epoch = !sensor_on;
 			epoch_end_ms += EPOCH_S * 1000;
-			ble_set_time_sync_wanted(time_sync_wanted());
-			/* Until there is a first reading, try again every epoch (30 s). */
-			if (++epochs % BATTERY_EVERY_EPOCHS == 0 ||
+			bool sync = time_sync_wanted();
+
+			ble_set_time_sync_wanted(sync);
+			if (sync) {
+				note_flag(true);
+			} else if (!atomic_get(&log_unread)) {
+				note_flag(false);
+			}
+			/* Every epoch (30 s) while the app is connected or docked, else every 5 min; until
+			 * there is a first reading, every epoch. */
+			if (++epochs % plan.battery_every_epochs == 0 ||
 			    pmic_battery_pct() == BATTERY_PCT_UNKNOWN) {
 				battery_refresh();
 			}

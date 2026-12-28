@@ -22,7 +22,7 @@ tested now.
 | --- | --- |
 | Name (scan response) | `NudgeBand-XXXX` (last 2 bytes of the device address, hex), or the name set through the Name characteristic |
 | Advertised service | NudgeBand service UUID (128-bit), in the advertising packet |
-| Manufacturer data (fw 0.9+) | company `0xFFFF` (no-company test id), then `0x4E` ("N"), then u8 flags. Bit 0 = time sync wanted: clock unset, or not set for 6 h. Bit 1 (fw 0.10) = a finished night is saved that the phone hasn't read. In the advertising packet (27 of 31 bytes used) |
+| Manufacturer data (fw 0.9+) | company `0xFFFF` (no-company test id), then `0x4E` ("N"), then u8 flags. Bit 0 = time sync wanted: clock unset, not set for 24 h, or (fw 0.12+) 12 h old in the 2 h before the night starts (fw 0.9-0.11: 6 h). Bit 1 (fw 0.10) = a finished night is saved that the phone hasn't read. In the advertising packet (27 of 31 bytes used) |
 | Interval | about 1 s when not connected (tune for battery later), faster for 30 s after leaving the dock |
 | Connectable | yes |
 

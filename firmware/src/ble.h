@@ -11,6 +11,12 @@ void ble_status_changed(void);
 
 /* Advertise that the band wants the phone to set its time (see protocol.h). */
 void ble_set_time_sync_wanted(bool want);
+
+/* Advertising speed (fw 0.12): fast about 1 s, slow about 3 s (power.h). */
+void ble_set_adv_fast(bool fast);
+
+/* A phone is connected. */
+bool ble_connected(void);
 /* A finished night is saved that the phone hasn't downloaded (advertising flag bit 1). */
 void ble_set_log_ready(bool ready);
 
