@@ -9,7 +9,7 @@
 #include "protocol.h"
 
 #define FW_MAJOR 0
-#define FW_MINOR 11
+#define FW_MINOR 12
 
 /* UTC now, or 0 if the phone has not set the time since power-up. */
 uint32_t band_now_utc(void);
@@ -52,5 +52,8 @@ void band_motion_stream(bool on);
 
 /* Dock or charge state changed: refresh battery + Status soon (from any thread). */
 void band_power_changed(void);
+
+/* No clock (never set, or lost in a power loss) while an alarm is on: the alarm can't ring. */
+bool band_clock_unknown(void);
 
 #endif

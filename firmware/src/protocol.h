@@ -122,15 +122,16 @@ enum nb_state {
 
 /*
  * Advertising: manufacturer data (company 0xFFFF, the "no company" test id) "N", flags.
- * Flag bit 0 asks the paired phone to connect and set the time (clock unset or not synced for
- * NB_TIME_SYNC_EVERY_S). Bit 1 (fw 0.10) says a finished night is saved that the phone hasn't read
- * yet, so the app downloads it in the background. The app scans for both.
+ * Flag bit 0 asks the paired phone to connect and set the time: clock unset, not synced for
+ * NB_TIME_SYNC_EVERY_S, or (fw 0.12+) 12 h old in the 2 h before the night starts. Bit 1 (fw 0.10)
+ * says a finished night is saved that the phone hasn't read yet, so the app downloads it in the
+ * background. The app scans for both.
  */
 #define NB_ADV_COMPANY         0xFFFF
 #define NB_ADV_MAGIC           0x4E
 #define NB_ADV_FLAG_TIME_SYNC  0x01
 #define NB_ADV_FLAG_LOG_READY  0x02
-#define NB_TIME_SYNC_EVERY_S   (6u * 3600u)
+#define NB_TIME_SYNC_EVERY_S   (24u * 3600u) /* fw 0.12; was 6 h */
 
 enum nb_wake_reason {
 	NB_WAKE_NONE = 0,
@@ -210,6 +211,19 @@ enum nb_log_event_code {
 	NB_EV_EXACT_ALARM = 7,
 	NB_EV_NIGHT_STARTED = 8, /* arg: 1 at the set time, 2 after undocking, 3 automatic */
 	NB_EV_ALARM_CHANGED = 9, /* fw 0.11: arg NB_ALARM_CHANGE_* */
+	NB_EV_BATTERY = 10,   /* fw 0.12: arg battery % (255 unknown); at night start, then every 4 h */
+	NB_EV_RESTARTED = 11, /* fw 0.12: the band restarted since the last night; arg NB_RESET_* */
+};
+
+/* NB_EV_RESTARTED arguments: why the band last restarted (first match in this order). */
+enum nb_reset_kind {
+	NB_RESET_POWER = 0,    /* power-on or brown-out (no bit set: battery ran flat or was connected) */
+	NB_RESET_PIN = 1,
+	NB_RESET_SOFTWARE = 2, /* includes a firmware update */
+	NB_RESET_WATCHDOG = 3,
+	NB_RESET_LOCKUP = 4,   /* CPU lockup (a crash) */
+	NB_RESET_DEBUGGER = 5,
+	NB_RESET_OTHER = 6,
 };
 
 /* NB_EV_ALARM_CHANGED arguments */

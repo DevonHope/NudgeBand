@@ -20,5 +20,6 @@ void test_battery(void);
 void test_motor_check(void);
 void test_night(void);
 void test_oneoff(void);
+void test_power(void);
 
 #endif

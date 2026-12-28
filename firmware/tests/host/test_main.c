@@ -237,6 +237,7 @@ int main(void)
 	test_motor_check();
 	test_night();
 	test_oneoff();
+	test_power();
 	printf("%d checks, %d failed\n", checks, failures);
 	return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

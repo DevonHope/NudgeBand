@@ -22,7 +22,7 @@ tested now.
 | --- | --- |
 | Name (scan response) | `NudgeBand-XXXX` (last 2 bytes of the device address, hex), or the name set through the Name characteristic |
 | Advertised service | NudgeBand service UUID (128-bit), in the advertising packet |
-| Manufacturer data (fw 0.9+) | company `0xFFFF` (no-company test id), then `0x4E` ("N"), then u8 flags. Bit 0 = time sync wanted: clock unset, or not set for 6 h. Bit 1 (fw 0.10) = a finished night is saved that the phone hasn't read. In the advertising packet (27 of 31 bytes used) |
+| Manufacturer data (fw 0.9+) | company `0xFFFF` (no-company test id), then `0x4E` ("N"), then u8 flags. Bit 0 = time sync wanted: clock unset, not set for 24 h, or (fw 0.12+) 12 h old in the 2 h before the night starts (fw 0.9-0.11: 6 h). Bit 1 (fw 0.10) = a finished night is saved that the phone hasn't read. In the advertising packet (27 of 31 bytes used) |
 | Interval | about 1 s when not connected (tune for battery later), faster for 30 s after leaving the dock |
 | Connectable | yes |
 
@@ -295,7 +295,7 @@ N fits the MTU: N = (MTU - 3 - 9) / 2, so 5 at the default MTU of 23 and 117 at 
 | 0 | u8 | type = 2 |
 | 1 | u16 | sequence |
 | 3 | u32 | UTC |
-| 7 | u8 | event: 1 window started, 2 woke in light sleep, 3 woke at window end, 4 dismissed, 5 docked, 6 undocked, 7 exact alarm, 8 night started (fw 0.10+; argument 1 at the set time, 2 after undocking, 3 automatic), 9 alarm changed (fw 0.11+; argument 1 regular alarm changed, 2 one-off set or changed, 3 one-off cancelled; logged only while a night is being tracked) |
+| 7 | u8 | event: 1 window started, 2 woke in light sleep, 3 woke at window end, 4 dismissed, 5 docked, 6 undocked, 7 exact alarm, 8 night started (fw 0.10+; argument 1 at the set time, 2 after undocking, 3 automatic), 9 alarm changed (fw 0.11+; argument 1 regular alarm changed, 2 one-off set or changed, 3 one-off cancelled; logged only while a night is being tracked), 10 battery (fw 0.12+; argument battery %, 255 unknown; at night start and every 4 h), 11 restarted (fw 0.12+; the band restarted since the last night; argument 0 power-on or brown-out, 1 reset pin, 2 software, 3 watchdog, 4 CPU lockup, 5 debugger, 6 other) |
 | 8 | u8 | argument (event specific, 0 if unused) |
 
 **END (`0x03`)**

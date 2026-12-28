@@ -30,4 +30,5 @@ target_sources(app PRIVATE
 	src/movestop.c
 	src/sleeplog.c
 	src/tunelog.c
+	src/power.c
 )
