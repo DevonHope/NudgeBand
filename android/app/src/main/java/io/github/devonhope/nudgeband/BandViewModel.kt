@@ -487,14 +487,24 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun oneOffForLaterToday(c: BandConnection, before: AlarmConfig?, config: AlarmConfig): String {
         val bandOneOff = c.oneOff.value ?: return ""
-        if (c.status.value?.state != BandState.DONE || !config.enabled) return ""
+        val status = c.status.value ?: return ""
+        if (!config.enabled) return ""
         if (before != null && before.hour == config.hour && before.minute == config.minute) return ""
         val now = System.currentTimeMillis() / 1000
         val offset = offsetMinutesNow()
-        if (bandOneOff.pending(now, offset)) return ". It rings from the next day on (a one-off alarm is already set)."
-        val today = LocalDate.now(ZoneId.systemDefault())
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
         val one = OneOffAlarm(set = true, date = today, hour = config.hour, minute = config.minute, smartWake = config.smartWake)
         if (!config.isOnDay(today.dayOfWeek.value) || !one.pending(now, offset)) return ""
+        // Did the band skip today? State 6 "done" only lasts until 1 h after the alarm, so also
+        // read the band's own plan (Status is read back right after the alarm write): a next
+        // alarm later than today's new time means it already woke the wearer today. Also works
+        // after the app was reinstalled and knows nothing about this morning.
+        val todayUtc = today.atTime(config.hour, config.minute).atZone(zone).toEpochSecond()
+        val skipped = status.state == BandState.DONE ||
+            (status.nextAlarmUtc != 0L && status.nextAlarmUtc > todayUtc + 60)
+        if (!skipped) return ""
+        if (bandOneOff.pending(now, offset)) return ". It rings from the next day on (a one-off alarm is already set)."
         _ringToday.value = RingTodayQuestion(config.hour, config.minute, config.smartWake)
         return ". It rings from the next day on."
     }

@@ -71,5 +71,8 @@ class BandFirmwareTest {
         assertEquals(FirmwareVersion(0, 14, 0), pickFirmware(FirmwareVersion(0, 13, 0), list)?.second)
         assertEquals(null, pickFirmware(FirmwareVersion(0, 13, 0), list, includePreReleases = false))
         assertEquals("v0.9.2", pickFirmware(FirmwareVersion(0, 12, 0), list, includePreReleases = false)?.first?.tag)
+        // A band on 0.13.1 reports 0.13 (Status has no revision): 0.13.1 must not be offered again.
+        val same = listOf(rel("v0.10.0-beta.1", "0.13.1"))
+        assertNull(pickFirmware(FirmwareVersion(0, 13, 0), same))
     }
 }

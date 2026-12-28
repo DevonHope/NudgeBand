@@ -131,7 +131,9 @@ on 2026-12-11 a stale 07:45 replaced the band's alarm and rang after the wearer 
 in its window), the regular alarm doesn't ring again that local day, whatever is written to the
 band, and the band keeps that in flash (settings key `nb/done`) so a reset doesn't undo it. To be
 woken again later the same day, set a one-off alarm. When the user moves the regular alarm to later
-today in the app after a wake, the app sets that one-off itself.
+today in the app after a wake, the app asks whether it should also ring today and, if so, sets
+that one-off (dated today, so nothing is left for tomorrow). It tells a wake today from state 6 or
+from Status next alarm UTC being later than the new time today.
 
 Dismiss: the `DISMISS` command from the app always works. While the alarm is in its window or
 ringing (Status state 2, 3 or 4, or by the saved alarm's schedule before the band has connected),
