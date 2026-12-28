@@ -1,0 +1,3 @@
+(sym_lib_table
+  (lib (name "charger")(type "KiCad")(uri "${KIPRJMOD}/charger.kicad_sym")(options "")(descr "NudgeBand charger project symbols"))
+)
