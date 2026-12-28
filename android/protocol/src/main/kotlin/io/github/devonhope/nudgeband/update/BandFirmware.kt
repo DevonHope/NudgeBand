@@ -83,7 +83,7 @@ fun updateBlock(status: BandStatus, alarm: AlarmConfig?, nowUtc: Long, image: Fi
 }
 
 /**
- * The newest release firmware that is newer than the band's, with the release it comes from.
+ * The newest release firmware with a higher major.minor than the band's, with the release it comes from.
  * Drafts are skipped; pre-releases only when [includePreReleases] is on.
  */
 fun pickFirmware(
@@ -93,5 +93,8 @@ fun pickFirmware(
 ): Pair<ReleaseInfo, FirmwareVersion>? = releases
     .filter { !it.draft && it.firmwareUrl != null && (includePreReleases || !it.preRelease) }
     .mapNotNull { r -> r.firmwareName?.let(FirmwareVersion::fromAssetName)?.let { r to it } }
-    .filter { it.second > band }
+    // The band's Status reports major.minor only, so a revision bump alone can't be told apart
+    // from what the band runs: only a higher major.minor counts as newer (bump the minor for
+    // every firmware release).
+    .filter { (_, v) -> v.major > band.major || (v.major == band.major && v.minor > band.minor) }
     .maxByOrNull { it.second }
