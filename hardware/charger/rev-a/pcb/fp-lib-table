@@ -1,0 +1,3 @@
+(fp_lib_table
+  (lib (name "charger")(type "KiCad")(uri "${KIPRJMOD}/charger.pretty")(options "")(descr "NudgeBand charger project footprints"))
+)

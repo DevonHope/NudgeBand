@@ -46,6 +46,9 @@ hardware/
 │   │   ├── pcb/             copy of rev C's board (unchanged)
 │   │   ├── case/            shell + wrist cover + latch bar + dev shell rev I
 │   │   └── contact-carrier/ same carrier PCB, 0906-3 pins
+│   ├── rev-j/               DRAFT: rev C board + inductive charging receiver (schematic only, not laid out)
+│   │   ├── pcb/             schematic rigid-rev-j (the .kicad_pcb is still rev C's), link model in pcb/wireless/
+│   │   └── case/            coil fit sketch; the rev J wrist cover is not modelled yet
 │   └── archive/flex-rev-a/  early flex-PCB design (not built)
 ├── dock/                    the charging / programming dock
 │   ├── rev-a/
@@ -66,6 +69,10 @@ hardware/
 │   └── rev-g/               build this: rev E + a second magnet pair at the pin end, band seat 0.08 mm lower
 │       ├── pcb/             copy of rev C's dock PCB (unchanged)
 │       └── case/            dock housing rev G (print)
+├── charger/                 inductive charging pad for band rev J
+│   └── rev-a/               DRAFT: schematic only (RP2040 + UCC27524 coil driver)
+│       ├── pcb/
+│       └── case/            notes only, not modelled yet
 ├── print-plates/x1c-rev-i/  one Bambu X1C plate with every printed part (band case rev I, dock rev G, both jigs)
 ├── print-plates/x1c-rev-h/  the same for band case rev H + dock rev E (superseded)
 ├── jigs/                    3D-printed soldering jigs for the spring pins (band contact carrier + dock PCB)
