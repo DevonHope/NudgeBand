@@ -19,6 +19,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.ParcelUuid
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import io.github.devonhope.nudgeband.protocol.AlarmConfig
@@ -146,6 +147,7 @@ class BleBandConnection(private val context: Context, private val background: Bo
         closeGatt() // never leave an old client registered (phone log 2026-12-09: 8 leaked clients)
         if (adapter?.isEnabled != true) fail("Bluetooth is off")
         _link.value = LinkState.Connecting(band.name)
+        connectStartMs = SystemClock.elapsedRealtime()
         // Fastest way to the band first:
         // 1. The phone already holds a link to it (left by a killed app, or the background night
         //    sync is using it). The band doesn't advertise while linked, so a scan can never find
@@ -176,6 +178,8 @@ class BleBandConnection(private val context: Context, private val background: Bo
                     connectOnce(device, connectTimeout)
                     setUp()
                 }
+                gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
+                logStage("ready")
                 _link.value = LinkState.Connected(band.name, band.address)
                 return
             } catch (e: Exception) {
@@ -240,6 +244,13 @@ class BleBandConnection(private val context: Context, private val background: Bo
         }
     }
 
+    private var connectStartMs = 0L
+
+    /** Logs how long since the connect started, to see where the time goes (adb logcat -s NudgeBand). */
+    private fun logStage(stage: String) {
+        Log.i(TAG, "connect timing: $stage at ${SystemClock.elapsedRealtime() - connectStartMs} ms")
+    }
+
     private fun notFound(name: String): Nothing {
         val message = "Couldn't find $name. Is it nearby and awake? Taking it off the dock and back on wakes it."
         _link.value = LinkState.Failed(message)
@@ -286,6 +297,11 @@ class BleBandConnection(private val context: Context, private val background: Bo
         } finally {
             connectWait = null
         }
+        logStage("linked")
+        // Short connection interval while setting up: about a dozen reads and writes, each a round
+        // trip of one or two intervals (30-50 ms at Android's default, the band asks for latency 4
+        // on top). Back to balanced once connected; costs the band only a second or two of radio.
+        gatt?.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
         Log.i(TAG, "connected, bond state ${device.bondState}")
         ensureBonded(device)
         Log.i(TAG, "bonded; discovering services")
@@ -304,7 +320,7 @@ class BleBandConnection(private val context: Context, private val background: Bo
             try {
                 if (!g.discoverServices()) throw BandException("Bluetooth refused to look up services")
                 withTimeout(8_000) { services.await() }
-                Log.i(TAG, "services found")
+                logStage("services found")
                 return
             } catch (e: NotNudgeBandException) {
                 Log.w(TAG, "discovery $attempt: no NudgeBand service yet (${g.services.size} services); waiting")
