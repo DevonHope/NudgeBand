@@ -45,6 +45,12 @@ interface BandConnection {
     suspend fun connect(band: FoundBand)
     fun disconnect()
 
+    /**
+     * Returns once the band at [address] can be reached: it advertises, or the phone already has a
+     * link to it. Waits as long as it takes (cancel to stop). Used after [BandNotFoundException].
+     */
+    suspend fun awaitOnAir(address: String)
+
     suspend fun writeAlarm(config: AlarmConfig)
     /** Night start settings (firmware 0.10+), kept in the band's flash. */
     suspend fun writeNight(config: NightConfig)
@@ -69,6 +75,9 @@ interface BandConnection {
 }
 
 open class BandException(message: String) : Exception(message)
+
+/** The band isn't advertising (asleep, out of range, or switched off). */
+class BandNotFoundException(message: String) : BandException(message)
 
 /** A Bluetooth failure with Android's GATT / HCI status code (133 = generic GATT error). */
 class GattStatusException(val status: Int, message: String, val linkLost: Boolean = false) : BandException(message)

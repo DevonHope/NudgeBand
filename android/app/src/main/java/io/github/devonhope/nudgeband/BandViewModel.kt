@@ -32,6 +32,7 @@ import io.github.devonhope.nudgeband.sync.TimeSyncScan
 import io.github.devonhope.nudgeband.ui.formatMinutes
 import io.github.devonhope.nudgeband.ui.formatTime
 import io.github.devonhope.nudgeband.band.BandException
+import io.github.devonhope.nudgeband.band.BandNotFoundException
 import io.github.devonhope.nudgeband.update.AppUpdater
 import io.github.devonhope.nudgeband.update.BandUpdater
 import io.github.devonhope.nudgeband.update.FirmwareVersion
@@ -39,6 +40,7 @@ import io.github.devonhope.nudgeband.update.ReleaseInfo
 import io.github.devonhope.nudgeband.update.pickFirmware
 import io.github.devonhope.nudgeband.update.updateBlock
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -146,8 +148,11 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun connectAndSync(band: FoundBand) {
         _connection.value.connect(band)
         if (!_connection.value.isSimulated) {
+            // Every scan start counts against Android's 5 per 30 s: re-register only for a new band
+            // (the app already does it each time it comes on screen).
+            val newBand = band.address != savedBandAddress
             prefs.edit().putString(KEY_NAME, band.name).putString(KEY_ADDRESS, band.address).apply()
-            TimeSyncScan.register(getApplication(), band.address)
+            if (newBand) TimeSyncScan.register(getApplication(), band.address)
         }
         _message.value = "Connected to ${band.name}" + syncAlarm() + syncNight() + syncOneOff()
         autoSyncLog()
@@ -233,10 +238,17 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
                     if (link is LinkState.Connected) break
                     if (link !is LinkState.Connecting && link != LinkState.Scanning) {
                         Log.i(TAG, "auto-reconnect to saved band")
-                        val ok = runCatching { connectAndSync(FoundBand(savedBandName ?: "NudgeBand", address, 0)) }
+                        val result = runCatching { connectAndSync(FoundBand(savedBandName ?: "NudgeBand", address, 0)) }
                             .onFailure { Log.w(TAG, "auto-reconnect failed: ${it.message}") }
-                            .isSuccess
-                        if (ok) break
+                        if (result.isSuccess) break
+                        // Not advertising: wait for its next advertisement (one scan, no timer)
+                        // and connect at once, instead of looking again in 3, 6, ... 30 s.
+                        if (result.exceptionOrNull() is BandNotFoundException) {
+                            val seen = runCatching { _connection.value.awaitOnAir(address) }
+                                .onFailure { if (it is CancellationException) throw it }
+                                .isSuccess
+                            if (seen) { wait = 3_000L; continue }
+                        }
                     }
                     delay(wait)
                     wait = (wait * 2).coerceAtMost(30_000L) // 3, 6, 12, 24, 30 s...
