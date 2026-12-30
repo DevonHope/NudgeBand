@@ -114,6 +114,8 @@ class SimulatedBandConnection : BandConnection {
         if (_link.value == LinkState.Scanning) _link.value = LinkState.Disconnected
     }
 
+    override suspend fun awaitOnAir(address: String) = Unit
+
     override suspend fun connect(band: FoundBand) {
         _link.value = LinkState.Connecting(band.name)
         delay(600)

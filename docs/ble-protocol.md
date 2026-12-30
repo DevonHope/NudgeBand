@@ -64,7 +64,11 @@ when Status leaves state 6 (done) while connected.
   bond as stale when the band drops the link for a key problem (0x05, 0x06, 0x3D), never because
   one operation raced the link's encryption.
 - While the app is on screen it reconnects to the saved band by itself (on open, on return, and
-  after a drop), retrying every 3 s doubling up to 30 s, until the user taps Disconnect.
+  after a drop) until the user taps Disconnect. It joins a link the phone already has to the band
+  (the band doesn't advertise while linked), connects straight to a paired band (no scan first),
+  and scans first only for a band it hasn't paired with. When the band isn't advertising it keeps
+  one scan running and connects on its next advertisement; other failures retry every 3 s
+  doubling up to 30 s.
 
 ## Services
 

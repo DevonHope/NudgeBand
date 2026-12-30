@@ -146,12 +146,24 @@ class BleBandConnection(private val context: Context, private val background: Bo
         closeGatt() // never leave an old client registered (phone log 2026-12-09: 8 leaked clients)
         if (adapter?.isEnabled != true) fail("Bluetooth is off")
         _link.value = LinkState.Connecting(band.name)
-        // Find the band on air first. Connecting blind to a saved address can wait forever: Android
-        // may not know the band's address type (random) and sends its requests where the band never
-        // hears them ("Band did not answer", 2026-12-09). A scan result carries the right type, and
-        // tells us whether the band is advertising at all.
-        var device: BluetoothDevice = findOnAir(band.address)
-            ?: fail("Couldn't find ${band.name}. Is it nearby and awake? Taking it off the dock and back on wakes it.")
+        // Fastest way to the band first:
+        // 1. The phone already holds a link to it (left by a killed app, or the background night
+        //    sync is using it). The band doesn't advertise while linked, so a scan can never find
+        //    it: join the link instead, which is instant.
+        // 2. It's paired: connect straight to it. Android's bond record has the band's address
+        //    type, and the connect goes out on the band's next advertisement (at most ~3.3 s with
+        //    fw 0.12+), where scanning first costs one more advertisement and a scan start, which
+        //    Android limits to 5 per 30 s per app (past that, scans silently find nothing).
+        // 3. Not paired yet: find it on air first. A blind connect to an unknown address can wait
+        //    forever, because Android may not know its address type (random): "Band did not
+        //    answer", 2026-12-09. A scan result carries the right type.
+        val linked = linkedDevice(band.address)
+        val paired = if (linked == null) bondedDevice(band.address) else null
+        var device: BluetoothDevice = linked ?: paired ?: findOnAir(band.address) ?: notFound(band.name)
+        // A direct connect to a paired band that isn't advertising waits out its whole timeout,
+        // so keep it to about two slow advertising rounds, then look on air.
+        var connectTimeout = if (paired != null) DIRECT_CONNECT_TIMEOUT_MS else CONNECT_TIMEOUT_MS
+        Log.i(TAG, "connecting: ${if (linked != null) "already linked" else if (paired != null) "paired, direct" else "found on air"}")
         var clearedBond = false
         var attempt = 0
         while (true) {
@@ -161,7 +173,7 @@ class BleBandConnection(private val context: Context, private val background: Bo
                 // (v0.9.0-beta.1 test, 2026-12-09). Fail it and start a fresh attempt instead.
                 val limit = if (device.bondState == BluetoothDevice.BOND_BONDED) ATTEMPT_TIMEOUT_MS else PAIRING_ATTEMPT_TIMEOUT_MS
                 withTimeout(limit) {
-                    connectOnce(device)
+                    connectOnce(device, connectTimeout)
                     setUp()
                 }
                 _link.value = LinkState.Connected(band.name, band.address)
@@ -188,10 +200,14 @@ class BleBandConnection(private val context: Context, private val background: Bo
                         status in RETRY_STATUSES || e is TimeoutCancellationException ||
                             ((e as? GattStatusException)?.linkLost == true && status in LINK_RETRY_STATUSES)
                         ) -> {
-                        delay(800L * attempt)
+                        // A timeout already waited long enough; a busy radio (133...) gets a pause.
+                        if (e !is TimeoutCancellationException) delay(800L * attempt)
                         // Look again before retrying: the band may have restarted advertising (a
-                        // link from a killed app can linger), and a fresh result has the right address type.
-                        findOnAir(band.address, timeoutMs = 6_000)?.let { device = it }
+                        // link from a killed app can linger), and a fresh result has the right
+                        // address type. Not on air and not linked: say so now, instead of
+                        // retrying blind for a minute or more of "Connecting...".
+                        device = linkedDevice(band.address) ?: findOnAir(band.address, timeoutMs = 6_000) ?: notFound(band.name)
+                        connectTimeout = CONNECT_TIMEOUT_MS
                     }
                     else -> fail(
                         when {
@@ -203,6 +219,31 @@ class BleBandConnection(private val context: Context, private val background: Bo
                 }
             }
         }
+    }
+
+    /** The band, if the phone already has a Bluetooth link to it (any app's). */
+    private fun linkedDevice(address: String): BluetoothDevice? =
+        runCatching { manager?.getConnectedDevices(BluetoothProfile.GATT) }.getOrNull()
+            ?.firstOrNull { it.address.equals(address, ignoreCase = true) }
+
+    /** The band, if it's paired with this phone. */
+    private fun bondedDevice(address: String): BluetoothDevice? =
+        runCatching { adapter?.bondedDevices }.getOrNull()?.firstOrNull { it.address.equals(address, ignoreCase = true) }
+
+    override suspend fun awaitOnAir(address: String) {
+        while (true) {
+            if (adapter?.isEnabled != true) throw BandException("Bluetooth is off")
+            if (linkedDevice(address) != null) return
+            // One long scan rather than many short ones (Android's limit, see connectLocked).
+            // Android turns a scan into a near-useless background one after 30 min: restart well before.
+            if (findOnAir(address, timeoutMs = 10 * 60_000L) != null) return
+        }
+    }
+
+    private fun notFound(name: String): Nothing {
+        val message = "Couldn't find $name. Is it nearby and awake? Taking it off the dock and back on wakes it."
+        _link.value = LinkState.Failed(message)
+        throw BandNotFoundException(message)
     }
 
     /** Scans up to [timeoutMs] for the band with [address]; null if it isn't advertising. */
@@ -235,13 +276,13 @@ class BleBandConnection(private val context: Context, private val background: Bo
     }
 
     /** Connect, pair if needed (one Android prompt), then find the services from a fresh cache. */
-    private suspend fun connectOnce(device: BluetoothDevice) {
+    private suspend fun connectOnce(device: BluetoothDevice, connectTimeout: Long) {
         val connected = CompletableDeferred<Unit>()
         connectWait = connected
         try {
             gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
                 ?: throw BandException("Bluetooth refused to connect")
-            withTimeout(CONNECT_TIMEOUT_MS) { connected.await() }
+            withTimeout(connectTimeout) { connected.await() }
         } finally {
             connectWait = null
         }
@@ -652,6 +693,8 @@ class BleBandConnection(private val context: Context, private val background: Bo
         const val MAX_ATTEMPTS = 4
         /** A direct connect to a band seen on air a moment ago takes well under a second. */
         const val CONNECT_TIMEOUT_MS = 10_000L
+        /** First direct connect to a paired band: two slow advertising rounds (3.3 s) and a margin. */
+        const val DIRECT_CONNECT_TIMEOUT_MS = 7_500L
         /** Whole attempt (connect, discovery, setup), not counting a first pairing. */
         const val ATTEMPT_TIMEOUT_MS = 30_000L
         /** First pairing waits for the user to accept Android's prompt. */
