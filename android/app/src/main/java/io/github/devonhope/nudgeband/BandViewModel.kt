@@ -146,7 +146,9 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun connectAndSync(band: FoundBand) {
+        val started = android.os.SystemClock.elapsedRealtime()
         _connection.value.connect(band)
+        val took = (android.os.SystemClock.elapsedRealtime() - started) / 100 / 10.0
         if (!_connection.value.isSimulated) {
             // Every scan start counts against Android's 5 per 30 s: re-register only for a new band
             // (the app already does it each time it comes on screen).
@@ -154,7 +156,7 @@ class BandViewModel(app: Application) : AndroidViewModel(app) {
             prefs.edit().putString(KEY_NAME, band.name).putString(KEY_ADDRESS, band.address).apply()
             if (newBand) TimeSyncScan.register(getApplication(), band.address)
         }
-        _message.value = "Connected to ${band.name}" + syncAlarm() + syncNight() + syncOneOff()
+        _message.value = "Connected to ${band.name} in $took s" + syncAlarm() + syncNight() + syncOneOff()
         autoSyncLog()
     }
 
